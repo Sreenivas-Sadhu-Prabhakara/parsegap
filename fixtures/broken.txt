@@ -1,0 +1,5 @@
+# One expression per line. The first reaches a pattern this engine cannot build,
+# the third names a pattern that is not in the library at all.
+%{TIMESTAMP_ISO8601:timestamp} %{LOGLEVEL:[log][level]} %{RUUID:[trace][id]} %{GREEDYDATA:message}
+%{TIMESTAMP_ISO8601:timestamp} %{LOGLEVEL:[log][level]} %{GREEDYDATA:message}
+%{NOT_A_REAL_PATTERN:[thing][id]} %{GREEDYDATA:message}

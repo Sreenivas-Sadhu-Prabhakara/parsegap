@@ -1,0 +1,22 @@
+name: parsegap_app
+description: The browser interface for the job-pricing service.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.12.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # The only runtime dependency. It is here because dart:io has no web
+  # implementation and this interface is served to a browser.
+  http: ^1.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

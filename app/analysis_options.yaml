@@ -1,0 +1,15 @@
+# Static analysis for the interface. `flutter analyze` must report zero issues
+# before the app is considered built; the gate in scripts/verify.sh runs it.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  errors:
+    # An unused import or an ignored future is a defect here, not a suggestion.
+    unused_import: error
+    unused_local_variable: error
+
+linter:
+  rules:
+    - always_declare_return_types
+    - prefer_single_quotes
+    - unawaited_futures

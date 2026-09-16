@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The browser interface is not in this binary</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.6 system-ui, sans-serif; margin: 0; padding: 3rem 1.5rem; max-width: 42rem; }
+  code { background: rgba(127,127,127,.18); padding: .1em .35em; border-radius: .25em; }
+</style>
+</head>
+<body>
+<h1>The browser interface is not in this binary</h1>
+<p>
+  The server is running and the JSON API is available under <code>/api/</code>.
+  The browser interface is compiled separately and copied into
+  <code>backend/cmd/server/webdist/</code> before the binary is built; what is
+  checked in there is this page, so a fresh clone serves the API and nothing
+  else. Build the web app, copy it in, and rebuild.
+</p>
+<p>Check the server is up: <code>curl http://127.0.0.1:8080/api/health</code></p>
+<p>Or run it against files instead, which needs none of this:
+<code>parsegap patterns.conf access.log</code></p>
+</body>
+</html>

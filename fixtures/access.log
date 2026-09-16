@@ -1,0 +1,6 @@
+10.0.0.7 - - [16/Sep/2026:10:00:01 +0000] "GET /index.html HTTP/1.1" 200 4096
+10.0.0.8 - - [16/Sep/2026:10:00:02 +0000] "POST /api/orders HTTP/1.1" 201 512
+2026-09-16T10:00:05Z [error] upstream timed out while reading response header
+health-check ok
+health-check ok
+{"ts":"2026-09-16T10:00:09Z","level":"info","msg":"cache warmed"}

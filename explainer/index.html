@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How a grok pattern set is checked against a log</title>
+<meta name="description" content="Every step of the check, written out: how coverage is worked out and when it is withheld, how fall-through lines are grouped, which regular-expression engine does the matching, and where every number on the page comes from.">
+<style>
+  :root{
+    --bg:#f4f5f7; --card:#ffffff; --ink:#14181c; --muted:#515c66;
+    --brand:#00575e; --line:#dde2e7; --accent:#e9eef2;
+    --own:#14522a; --own-bg:#dceedf; --def:#2e4756; --def-bg:#e6edf2;
+    --cited:#5e3d00; --cited-bg:#f6e6c8;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{ --bg:#0f1417; --card:#181f24; --ink:#e9eef2; --muted:#a9b4be;
+           --brand:#6fd3da; --line:#252e35; --accent:#1c252b;
+           --own:#9bd6ae; --own-bg:#13301d; --def:#a9c6d6; --def-bg:#22323b;
+           --cited:#f3c489; --cited-bg:#3a2a12; }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg); color:var(--ink);
+       font:16px/1.65 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       font-variant-numeric:tabular-nums}
+  .wrap{max-width:52rem; margin:0 auto; padding:0 1.25rem 5rem}
+  header{padding:3.5rem 0 1rem}
+  h1{font-size:2.1rem; line-height:1.2; letter-spacing:-.02em; margin:.2em 0 .3em}
+  h2{font-size:1.4rem; margin:2.6rem 0 .5rem; padding-top:.6rem; border-top:1px solid var(--line)}
+  h3{font-size:1.05rem; margin:1.6rem 0 .3rem}
+  .lede{color:var(--muted); font-size:1.1rem}
+  code{background:var(--accent); padding:.1rem .35rem; border-radius:.25rem;
+       font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:.88em}
+  pre{background:var(--card); border:1px solid var(--line); border-radius:.6rem;
+      padding:.9rem 1rem; overflow-x:auto; font-size:.82rem; line-height:1.55}
+  pre code{background:none; padding:0}
+  table{border-collapse:collapse; width:100%; font-size:.95rem; margin:.8rem 0}
+  th,td{border-bottom:1px solid var(--line); padding:.45rem .5rem; text-align:left;
+        vertical-align:top}
+  td.n,th.n{text-align:right; white-space:nowrap}
+  ul,ol{padding-left:1.2rem}
+  li{margin:.45rem 0}
+  .prov{border-radius:.3rem; padding:.05rem .3rem; font-weight:600}
+  [data-prov="own"],.pk-own{background:var(--own-bg); color:var(--own)}
+  [data-prov="default"],.pk-default{background:var(--def-bg); color:var(--def)}
+  [data-prov="cited"],.pk-cited{background:var(--cited-bg); color:var(--cited)}
+  .key{display:flex; gap:1rem; flex-wrap:wrap; margin:1rem 0; font-size:.9rem}
+  .box{background:var(--card); border:1px solid var(--line); border-radius:.7rem;
+       padding:1rem 1.2rem; margin:1.2rem 0}
+  footer{color:var(--muted); font-size:.88rem; padding-top:2rem; margin-top:2.5rem;
+         border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>How a grok pattern set is checked against a log</h1>
+  <p class="lede">Every step written out, so you can follow it on paper and
+  disagree with it in the right place. Each figure below is coloured by where it
+  came from, and each one marked as reproducible is read back out of the running
+  program by a script before this page is allowed to ship.</p>
+  <div class="key">
+    <span class="prov pk-own">a number from your own input</span>
+    <span class="prov pk-default">an editable default, uncited</span>
+    <span class="prov pk-cited">a cited source</span>
+  </div>
+</header>
+
+<section data-section="problem">
+  <h2>The problem, in a log engineer's words</h2>
+
+  <p>You have a grok filter. It worked when you wrote it, against the three lines
+  you had in front of you. Since then the application has started emitting a
+  health-check line, someone added a JSON logger, and a pattern you added for a
+  service that was retired last quarter is still sitting at the top of the list
+  being tried against every single line.</p>
+
+  <p>What you would like to know, before the next deploy: of the lines actually
+  coming out of this application, how many does this set catch? Which of these
+  patterns is doing nothing? What do the ones it misses look like?</p>
+
+  <p>You cannot get that from the pipeline. <code>_grokparsefailure</code> tells
+  you a line failed, after the fact, in production, one line at a time. What you
+  want is to point something at the pattern set and a file of real lines and be
+  told.</p>
+
+  <p>Here is the sample this page works through, and it is the sample the program
+  ships with under <code>--seed=demo</code>. A pattern set of
+  <span data-prov="own" data-repro="run:SAMPLE-0001:entries">3</span> expressions,
+  run against a log of
+  <span data-prov="own" data-repro="run:SAMPLE-0001:lines">10</span> lines:</p>
+
+  <pre><code>filter {
+  grok {
+    match =&gt; { "message" =&gt; [
+      "%{IPORHOST:[source][address]} - %{NOTSPACE:[user][name]} \[%{HTTPDATE:timestamp}\] ...",
+      "%{TIMESTAMP_ISO8601:timestamp} \[%{LOGLEVEL:[log][level]}\] %{GREEDYDATA:[error][message]}",
+      "%{SYSLOGTIMESTAMP:timestamp} %{SYSLOGHOST:[host][hostname]} %{DATA:[process][name]}: %{GREEDYDATA:message}"
+    ] }
+  }
+}</code></pre>
+
+  <p>and the answer that comes back is:</p>
+
+  <table>
+    <tr><th>What happened to a line</th><th class="n">Lines</th></tr>
+    <tr><td>matched, by one of the patterns</td>
+        <td class="n"><span data-prov="own" data-repro="run:SAMPLE-0001:matched">7</span></td></tr>
+    <tr><td>fell through the whole list</td>
+        <td class="n"><span data-prov="own" data-repro="run:SAMPLE-0001:unmatched">3</span></td></tr>
+    <tr><td>abandoned: ran past the matching budget</td>
+        <td class="n"><span data-prov="own" data-repro="run:SAMPLE-0001:abandoned">0</span></td></tr>
+    <tr><td>never examined: the run stopped first</td>
+        <td class="n"><span data-prov="own" data-repro="run:SAMPLE-0001:notExamined">0</span></td></tr>
+    <tr><td><b>coverage</b></td>
+        <td class="n"><b><span data-prov="own" data-repro="run:SAMPLE-0001:coverage">70.00%</span></b></td></tr>
+  </table>
+
+  <p>Plus two things about the patterns themselves. One of the
+  <span data-prov="own" data-repro="run:SAMPLE-0001:entries">3</span> compiled,
+  was tried against every line, and won none of them:</p>
+
+  <blockquote><span data-prov="own" data-repro="run:SAMPLE-0001:f1:detail">pattern 3 compiled and was tried against 10 lines, and won none of them</span></blockquote>
+
+  <p>and one field the first pattern declares never arrived:</p>
+
+  <blockquote><span data-prov="own" data-repro="run:SAMPLE-0001:f4:detail">pattern 1 declares http.request.referrer, and none of the 5 lines it matched gave it a value</span></blockquote>
+</section>
+
+<section data-section="math">
+  <h2>The whole of the arithmetic</h2>
+
+  <h3>One: read the set as an ordered list</h3>
+  <p>A grok filter tries its patterns in order and stops at the first that
+  matches, because <code>break_on_match</code> defaults to true. So the model is
+  a list, evaluated first-match-wins, and every count below is a count under that
+  model.</p>
+  <p>When the configuration is not that — a conditional, a second grok filter,
+  another filter plugin that could rewrite the line first, or
+  <code>break_on_match =&gt; false</code> — the program says so and prints no
+  coverage figure at all. That is not caution for its own sake: ignoring a
+  conditional systematically <em>overstates</em> coverage, because patterns that
+  would never be reached at runtime get counted as live. The third sample run is
+  a configuration with an <code>if</code> in it, and its stored coverage is
+  <span data-prov="own" data-repro="run:SAMPLE-0003:coverageBp">-1</span> in basis
+  points, which is this program's way of writing "there is no figure" rather than
+  writing a zero that could be read as a measurement.</p>
+
+  <h3>Two: expand every pattern into a regular expression</h3>
+  <p>Every <code>%{NAME}</code> is replaced by the definition the library carries
+  for that name, recursively. A reference that names a field,
+  <code>%{WORD:verb}</code>, becomes a capture group; one that does not becomes a
+  plain group. The capture groups are renamed to <code>g0</code>,
+  <code>g1</code>, <code>g2</code> and so on rather than to a cleaned-up version
+  of the field name, because two different field names can clean up to the same
+  identifier and a shared group would hand one field's value to the other.</p>
+  <p>Here is one real definition out of the shipped library, byte for byte:</p>
+  <pre><code>BASE10NUM <span data-prov="cited" data-cite="logstash-patterns-core v4.3.4, patterns/ecs-v1/grok-patterns" data-repro="pattern:ecs-v1:BASE10NUM:definition">(?&lt;![0-9.+-])(?&gt;[+-]?(?:(?:[0-9]+(?:\.[0-9]+)?)|(?:\.[0-9]+)))</span></code></pre>
+  <p>from <span data-prov="cited" data-cite="logstash-patterns-core v4.3.4, patterns/ecs-v1/grok-patterns" data-repro="pattern:ecs-v1:BASE10NUM:citation">logstash-patterns-core v4.3.4, patterns/ecs-v1/grok-patterns</span>.
+  It opens with a negative lookbehind and an atomic group, which matters in step
+  three.</p>
+  <p>A name the library does not carry is not quietly dropped. The expression is
+  reported as unresolved and is never run, because an expression with a hole in
+  it would match something other than what was written.</p>
+
+  <h3>Three: hand each one to an engine</h3>
+  <p>Go's standard library regular-expression package is RE2, which has no
+  lookbehind, no lookahead and no atomic groups, so it cannot compile the
+  definition above — nor <code>%{IPV4}</code>, nor anything built on either, which
+  is most of the library. The matching here is therefore done by</p>
+  <blockquote><span data-prov="cited" data-cite="github.com/dlclark/regexp2 v1.12.0" data-repro="engine:name">github.com/dlclark/regexp2 v1.12.0</span></blockquote>
+  <p>a backtracking engine written in Go. Logstash matches with
+  <span data-prov="cited" data-cite="Joni (a Java port of Oniguruma)" data-repro="engine:target">Joni (a Java port of Oniguruma)</span>,
+  which is not the same engine and does not always agree with it. There are
+  <span data-prov="cited" data-cite="github.com/dlclark/regexp2 v1.12.0" data-repro="engine:divergences">3</span>
+  patterns in the shipped library that this engine refuses and Oniguruma accepts;
+  the program names them rather than leaving them out, and a test runs the whole
+  library through the engine on every build so that list cannot go stale.</p>
+  <p>An expression that does not compile is reported as its own kind of finding
+  and is <em>never</em> counted as a pattern that matched nothing. The second
+  sample run exists to show exactly that:</p>
+  <blockquote><span data-prov="own" data-repro="run:SAMPLE-0002:f1:detail">github.com/dlclark/regexp2 refused it: unrecognized escape sequence \h</span></blockquote>
+  <p>That pattern has no hit count, because no measurement was taken. Reporting
+  it as dead weight would be telling you to delete something that works in
+  production.</p>
+
+  <h3>Four: run every line through the compiled patterns</h3>
+  <p>For each line, each compiled pattern in order, stopping at the first that
+  matches. Three things can happen instead of a match or a miss:</p>
+  <ul>
+    <li>the attempt runs past its budget, which is
+    <span data-prov="default" data-repro="setting:match_budget_ms:value">250</span>
+    milliseconds per line by default. A backtracking engine on a pathological
+    pattern does not return, so the budget is what stops it. The line is counted
+    as abandoned, in a category of its own: an attempt that was stopped says
+    nothing about whether the line would have matched.</li>
+    <li>the run reaches its line cap, which is
+    <span data-prov="default" data-repro="setting:max_lines:value">200000</span>
+    lines by default, or its whole-run budget of
+    <span data-prov="default" data-repro="setting:run_budget_ms:value">60000</span>
+    milliseconds. The lines after that point are counted as never examined, and
+    are left out of the coverage denominator entirely — nothing at all is known
+    about them.</li>
+    <li>nothing matched: the line fell through, and is grouped by shape.</li>
+  </ul>
+
+  <h3>Five: work out coverage</h3>
+  <p>Coverage is one division, and the two things divided are named wherever it
+  is printed:</p>
+  <pre><code>coverage = lines a pattern matched  ÷  lines examined
+         = <span data-prov="own" data-repro="run:SAMPLE-0001:matched">7</span> ÷ <span data-prov="own" data-repro="run:SAMPLE-0001:examined">10</span>
+         = <span data-prov="own" data-repro="run:SAMPLE-0001:coverage">70.00%</span></code></pre>
+  <p>Working it through for the sample:
+  <span data-prov="own" data-repro="run:SAMPLE-0001:matched">7</span> matched,
+  divided by <span data-prov="own" data-repro="run:SAMPLE-0001:examined">10</span>
+  examined, is
+  <span data-prov="own" data-repro="run:SAMPLE-0001:coverage">70.00%</span>.</p>
+  <p>Two things about that division. The denominator is lines <em>examined</em>,
+  not lines in the file: a line nobody looked at cannot count against a pattern
+  set. And the result is held as basis points — hundredths of a per cent — as a
+  whole number, truncated
+  downwards, so that a hundred per cent is
+  <span data-prov="default">10000</span>. It is never a floating-point number and
+  never rounded up. The stored figure for the sample is
+  <span data-prov="own" data-repro="run:SAMPLE-0001:coverageBp">7000</span>.
+  Rounding a coverage figure up is the one direction in which being wrong costs
+  you something.</p>
+
+  <h3>Six: group the lines that fell through</h3>
+  <p>A list of forty thousand unmatched lines is not a report. A list of six
+  shapes is. The reduction is four rules and no more, so that you can look at a
+  shape and know which lines produced it:</p>
+  <ol>
+    <li>every run of decimal digits becomes <code>#</code>;</li>
+    <li>every double-quoted run becomes <code>"…"</code>;</li>
+    <li>every run of whitespace becomes one space, and the ends are trimmed;</li>
+    <li>what is left is cut at
+    <span data-prov="default" data-repro="setting:shape_chars:value">160</span>
+    characters.</li>
+  </ol>
+  <p>So this line</p>
+  <pre><code>10.0.0.7 - - [16/Sep/2026:10:00:01 +0000] "GET /a HTTP/1.1" 200 4096</code></pre>
+  <p>reduces to</p>
+  <pre><code>#.#.#.# - - [#/Sep/#:#:#:# +#] "…" # #</code></pre>
+  <p>and so does every other access line of the same form, which is the point.
+  Nothing here tries to be clever about addresses or timestamps: rule one does
+  that on its own. The cost is stated on every such finding — two genuinely
+  different messages that reduce alike are counted together — and the exemplar
+  shown beside each shape is one real line with its real line number, so you can
+  go and look.</p>
+  <p>In the sample, the
+  <span data-prov="own" data-repro="run:SAMPLE-0001:unmatched">3</span> lines that
+  fell through came to two shapes. The first finding about them reads:</p>
+  <blockquote><span data-prov="own" data-repro="run:SAMPLE-0001:f2:detail">2 lines of this shape reached the end of the set without matching: sample-health-check ok</span></blockquote>
+  <p>anchored at line
+  <span data-prov="own" data-repro="run:SAMPLE-0001:f2:line">8</span> of the log,
+  which is a real line you can open.</p>
+
+  <h3>Seven: decide what may be said</h3>
+  <p>The program can notice a dozen things. What it is allowed to <em>say</em> is
+  a table in the database: one row per finding code, carrying the wording, the
+  severity, and what that finding does not settle. There are
+  <span data-prov="default" data-repro="corpus:rules:active">18</span> of them,
+  and every one is editable. Retire a row and those findings stop, from the next
+  run, with no new version of the program.</p>
+  <p>Severity is the four-way scale this program defines. It deliberately is not
+  "how badly Logstash would behave", which would be a claim about software this
+  program cannot see. It ranks how much of its own report a finding takes away:
+  tier <span data-prov="default" data-repro="rule:PGP-CFG-CONDITIONAL:tier">1</span>
+  means the report is not a coverage figure at all, and tier
+  <span data-prov="default" data-repro="rule:PGP-FIELD-ALWAYS-EMPTY:tier">4</span>
+  means one declared field did not arrive.</p>
+</section>
+
+<section data-section="provenance">
+  <h2>Where every number on this page comes from</h2>
+
+  <p>Three kinds, and every figure above is coloured as exactly one of them.</p>
+
+  <h3><span class="prov pk-own">Your own data</span></h3>
+  <p>Counts derived from the two files you hand over: how many lines, how many
+  matched, which pattern won which line. On this page they are the sample's, and
+  the sample is made up — every reference in it begins with
+  <code>SAMPLE-</code>, the addresses are in the documentation range, and the
+  interface keeps a banner up while any of them is on screen. A made-up row shown
+  as somebody's own traffic is a false claim, so the marker is in the data and
+  not only in the interface.</p>
+
+  <h3><span class="prov pk-default">An editable default, uncited</span></h3>
+  <p>The budgets and the caps: the per-line matching budget, the line cap, how
+  many shapes a report lists, how much of a line is quoted back. They are round
+  numbers chosen so a run finishes and a report stays readable. They are drawn
+  from nothing, they are not recommendations, and every screen that shows one
+  says so. The severities in the finding corpus are the same kind of thing: a
+  scale this program defines, not one it found somewhere.</p>
+
+  <h3><span class="prov pk-cited">A cited source</span></h3>
+  <p>The pattern library. Every definition is one line of one file, copied byte
+  for byte, and each row records which file:
+  <span data-prov="cited" data-cite="logstash-patterns-core v4.3.4, patterns/ecs-v1/grok-patterns">logstash-patterns-core v4.3.4, patterns/ecs-v1/grok-patterns</span>
+  is the one the definition in step two came from. A test reads the files back
+  and fails if any shipped definition has drifted from the line it cites, so the
+  quote in the row is the quote in the source and not a paraphrase of it. The
+  files carry the Apache License, Version 2.0, and ship with that project's own
+  LICENSE and NOTICE beside them.</p>
+  <p>The engine is cited the same way:
+  <span data-prov="cited" data-cite="github.com/dlclark/regexp2 v1.12.0">github.com/dlclark/regexp2 v1.12.0</span>
+  is what did the matching, and a test reads the module file and fails if that
+  string and the version actually built against disagree. What Logstash uses,
+  <span data-prov="cited" data-cite="Joni (a Java port of Oniguruma)">Joni (a Java port of Oniguruma)</span>,
+  is named for the same reason: a coverage figure means nothing without knowing
+  which engine produced it.</p>
+
+  <p>What you will not find on this page: a figure for how much time this saves
+  you, how many people use it, or how accurate it is. None of those is something
+  a test here can back.</p>
+</section>
+
+<section>
+  <h2>Honest limits</h2>
+  <ul data-section="limits">
+    <li>This is a pre-flight check on a pattern set, not a replacement for watching _grokparsefailure in the pipeline you actually run.</li>
+    <li>Matching is done by github.com/dlclark/regexp2, which is not the engine Logstash runs, so a line can match here and not there, or there and not here.</li>
+    <li>It reads one grok filter as an ordered, first-match-wins list; a configuration with a conditional, a second grok filter, another filter plugin, or break_on_match set to false is reported as not modelled and gets no coverage figure at all.</li>
+    <li>Three patterns in the shipped library do not compile on this engine; they are named on screen, never counted as a pattern that fired nothing.</li>
+    <li>It does not convert captured values, so a value that would fail an int or float conversion at runtime is reported here as a value that arrived.</li>
+    <li>Everything it says is about the lines in the file you gave it, and nothing about traffic that is not in that file.</li>
+    <li>Your data is in one SQLite file on your own machine, nothing here copies it anywhere, and there is no backup, so copying that file is your job.</li>
+    <li>It holds one person's library and runs, on one machine, with no account and no second person.</li>
+  </ul>
+</section>
+
+<section data-section="no-leak">
+  <h2>What this page is, and what it is not</h2>
+  <p>This page is static text. It loads no script, no font, no image and no
+  stylesheet from anywhere: everything it needs is in the file you are reading.
+  Open it with the network off and it reads exactly the same.</p>
+  <p>It links to nothing except the program's own repository and its own
+  interface. There is no analytics, no tag manager, no embedded frame, no
+  third-party host, and nothing here reports that you read it.</p>
+  <p>The program it describes runs on your own machine, against your own files,
+  and opens no network connection of any kind. The pattern library is inside the
+  binary; there is no service to sign up to, no key to obtain and nothing to
+  upload. When you point it at a log, the log stays where it is.</p>
+</section>
+
+<footer>
+  <p>Pattern set check — the explanation. MIT-licensed. The shipped pattern files
+  carry the Apache License, Version 2.0, and their own LICENSE and NOTICE.</p>
+</footer>
+
+</div>
+</body>
+</html>

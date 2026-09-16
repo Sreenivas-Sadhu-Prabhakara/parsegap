@@ -1,0 +1,8 @@
+# Build outputs and tooling caches. docs/ is NOT here: it is the page that
+# ships, written by scripts/build-web.sh, and it is checked in.
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
+app/build/
+app/.dart_tool/
