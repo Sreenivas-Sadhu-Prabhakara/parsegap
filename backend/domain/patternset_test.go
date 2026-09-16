@@ -149,6 +149,33 @@ func TestParsePatternSetRefusesToModelWhatItCannot(t *testing.T) {
 }`,
 			code: CodeConfigUnreadable,
 		},
+		{
+			// A configuration with no grok filter at all is still a
+			// configuration. Read as one expression per line it would become a
+			// list of "patterns" -- `filter {`, `if ... {`, `}` -- and would be
+			// given a coverage percentage of something nobody wrote.
+			name: "a conditional and no grok filter anywhere",
+			src: `filter {
+  if [service] == "checkout" {
+    mutate { add_tag => ["checkout"] }
+  }
+}`,
+			code: CodeConfigConditional,
+		},
+		{
+			name: "a dissect filter and no grok filter anywhere",
+			src: `filter {
+  dissect {
+    mapping => { "message" => "%{ts} %{+ts} %{level} %{msg}" }
+  }
+}`,
+			code: CodeConfigUnreadable,
+		},
+		{
+			name: "a bare plugin block and no grok filter anywhere",
+			src:  `mutate { gsub => [ "message", "x", "y" ] }`,
+			code: CodeConfigUnreadable,
+		},
 	}
 
 	for _, tc := range tests {
@@ -196,17 +223,33 @@ func TestInlinePatternDefinitionsAreRead(t *testing.T) {
 	}
 }
 
-func TestConfigStringEscaping(t *testing.T) {
-	// Logstash unescapes \\ \" \' \n \r \t and leaves every other backslash
-	// sequence alone, which is what lets a grok pattern carry \d and \s without
-	// doubling them. Getting this wrong in either direction changes which
-	// expression was tested.
+func TestConfigStringIsReadExactlyAsWritten(t *testing.T) {
+	// Logstash processes \\ \" \' \n \r \t \0 only when config.support_escapes
+	// is on, and that setting is off by default: AST::String#compile returns
+	// text_value[1...-1] untouched otherwise (logstash v8.15.0, config_ast.rb;
+	// the default is in docs/static/settings-file.asciidoc). A backslash-quote
+	// still does not end the string, because the grammar says
+	// '"' ( '\"' / !'"' . )* '"'. So the expression that is tested here is the
+	// expression a default Logstash compiles, byte for byte.
 	set := ParsePatternSet(`grok { match => { "message" => "\d+ \"q\" \\ \t x" } }`, "esc.conf")
 	if len(set.Entries) != 1 {
 		t.Fatalf("entries = %+v", set.Entries)
 	}
-	want := "\\d+ \"q\" \\ \t x"
+	want := `\d+ \"q\" \\ \t x`
 	if set.Entries[0].Expression != want {
+		t.Errorf("expression = %q, want %q", set.Entries[0].Expression, want)
+	}
+}
+
+// The escaping question is not academic: it decides which regular expression is
+// tested, and therefore the coverage figure. A double backslash is a literal
+// backslash to a default Logstash, not an escape.
+func TestADoubleBackslashIsALiteralBackslashAsInDefaultLogstash(t *testing.T) {
+	set := ParsePatternSet(`filter { grok { match => { "message" => "%{WORD:a}\\.%{WORD:b}" } } }`, "esc.conf")
+	if len(set.Entries) != 1 {
+		t.Fatalf("entries = %+v", set.Entries)
+	}
+	if want := `%{WORD:a}\\.%{WORD:b}`; set.Entries[0].Expression != want {
 		t.Errorf("expression = %q, want %q", set.Entries[0].Expression, want)
 	}
 }
@@ -214,6 +257,95 @@ func TestConfigStringEscaping(t *testing.T) {
 func TestAHashInsideAStringIsNotAComment(t *testing.T) {
 	set := ParsePatternSet(`grok { match => { "message" => "%{WORD:a}#%{WORD:b}" } }`, "hash.conf")
 	if len(set.Entries) != 1 || set.Entries[0].Expression != "%{WORD:a}#%{WORD:b}" {
+		t.Fatalf("entries = %+v", set.Entries)
+	}
+}
+
+// A configuration with no grok filter in it is read as a configuration, not as
+// a list of expressions, and produces no entries at all. Every line of it
+// becoming a "pattern" is the defect this guards: `}` is not a pattern, and a
+// report that calls it one goes on to tell a reader it compiled, was tried and
+// won nothing.
+func TestAConfigurationWithNoGrokFilterYieldsNoPatterns(t *testing.T) {
+	src := `filter {
+  if [service] == "checkout" {
+    mutate { add_tag => ["checkout"] }
+  }
+}`
+	set := ParsePatternSet(src, "cond.conf")
+	if set.Form != FormLogstash {
+		t.Fatalf("form = %q, want %q", set.Form, FormLogstash)
+	}
+	if len(set.Entries) != 0 {
+		t.Fatalf("entries = %+v, want none", set.Entries)
+	}
+	if set.Modelled() {
+		t.Fatalf("this configuration was modelled; notes: %+v", set.Notes)
+	}
+}
+
+// The commonest real file a user will point this at is a whole pipeline: an
+// input, one grok filter, an output. It IS the ordered, first-match-wins set
+// this app evaluates, and it gets its coverage figure. A `beats` input and an
+// `elasticsearch` output are not filters and cannot rewrite a line between
+// filters, so calling them filters would be both a false sentence and a refusal
+// to answer the question the user asked.
+func TestAWholePipelineWithOneGrokFilterIsModelled(t *testing.T) {
+	src := `input { beats { port => 5044 } }
+filter { grok { match => { "message" => "%{WORD:a}" } } }
+output { elasticsearch { hosts => ["http://es:9200"] } }`
+	set := ParsePatternSet(src, "pipeline.conf")
+	if !set.Modelled() {
+		t.Fatalf("a plain pipeline was refused a coverage figure; notes: %+v", set.Notes)
+	}
+	if len(set.Entries) != 1 || set.Entries[0].Expression != "%{WORD:a}" {
+		t.Fatalf("entries = %+v", set.Entries)
+	}
+	for _, n := range set.Notes {
+		if n.Code == CodeConfigOtherFilter {
+			t.Errorf("a plugin outside the filter section was called a filter: %+v", n)
+		}
+	}
+}
+
+// A plugin inside the filter section still withholds the figure, because that
+// one really can change a line before grok sees it.
+func TestAFilterPluginInsideAWholePipelineIsStillNoted(t *testing.T) {
+	src := `input { beats { port => 5044 } }
+filter {
+  mutate { gsub => [ "message", "x", "y" ] }
+  grok { match => { "message" => "%{WORD:a}" } }
+}
+output { elasticsearch { hosts => ["http://es:9200"] } }`
+	set := ParsePatternSet(src, "pipeline.conf")
+	if set.Modelled() {
+		t.Fatalf("a mutate before grok was modelled; notes: %+v", set.Notes)
+	}
+	notes := 0
+	for _, n := range set.Notes {
+		if n.Code == CodeConfigOtherFilter {
+			notes++
+			if n.Detail != `the filter "mutate" sits in the same configuration` {
+				t.Errorf("note names the wrong plugin: %s", n.Detail)
+			}
+		}
+	}
+	if notes != 1 {
+		t.Errorf("other-filter notes = %d, want exactly 1 (the mutate)", notes)
+	}
+}
+
+// A list of expressions is still read as a list, including one holding braces:
+// a repetition like \d{2,4} tokenises as a word followed by a brace, which is
+// why the configuration test asks for a setting arrow inside the block and not
+// merely for a block.
+func TestAListOfExpressionsWithBracesIsStillAList(t *testing.T) {
+	src := "%{WORD:a}\\d{2,4}\na{2}b\n"
+	set := ParsePatternSet(src, "patterns.txt")
+	if set.Form != FormList {
+		t.Fatalf("form = %q, want %q; notes %+v", set.Form, FormList, set.Notes)
+	}
+	if len(set.Entries) != 2 {
 		t.Fatalf("entries = %+v", set.Entries)
 	}
 }

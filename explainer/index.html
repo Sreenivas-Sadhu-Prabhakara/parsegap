@@ -119,9 +119,11 @@
 
   <p>Plus two things about the patterns themselves. One of the
   <span data-prov="own" data-repro="run:SAMPLE-0001:entries">3</span> compiled,
-  was tried against every line, and won none of them:</p>
+  was answered on the lines that reached it, and won none of them. The count in
+  that sentence is the number of lines it was actually asked about — the other
+  seven were won by an earlier pattern and never got that far:</p>
 
-  <blockquote><span data-prov="own" data-repro="run:SAMPLE-0001:f1:detail">pattern 3 compiled and was tried against 10 lines, and won none of them</span></blockquote>
+  <blockquote><span data-prov="own" data-repro="run:SAMPLE-0001:f1:detail">pattern 3 compiled and was tried against 3 lines, and won none of them</span></blockquote>
 
   <p>and one field the first pattern declares never arrived:</p>
 
@@ -137,7 +139,8 @@
   a list, evaluated first-match-wins, and every count below is a count under that
   model.</p>
   <p>When the configuration is not that — a conditional, a second grok filter,
-  another filter plugin that could rewrite the line first, or
+  another filter plugin in the same filter section that could rewrite the line
+  first, or
   <code>break_on_match =&gt; false</code> — the program says so and prints no
   coverage figure at all. That is not caution for its own sake: ignoring a
   conditional systematically <em>overstates</em> coverage, because patterns that
@@ -194,7 +197,11 @@
     milliseconds per line by default. A backtracking engine on a pathological
     pattern does not return, so the budget is what stops it. The line is counted
     as abandoned, in a category of its own: an attempt that was stopped says
-    nothing about whether the line would have matched.</li>
+    nothing about whether the line would have matched, so the line is left out of
+    the coverage figure below rather than counted against the pattern set. The
+    patterns after the one that ran out of budget were never reached on that
+    line either, and a pattern nothing ever reached is never reported as one
+    that fired nothing.</li>
     <li>the run reaches its line cap, which is
     <span data-prov="default" data-repro="setting:max_lines:value">200000</span>
     lines by default, or its whole-run budget of
@@ -208,17 +215,22 @@
   <h3>Five: work out coverage</h3>
   <p>Coverage is one division, and the two things divided are named wherever it
   is printed:</p>
-  <pre><code>coverage = lines a pattern matched  ÷  lines examined
+  <pre><code>coverage = lines a pattern matched  ÷  lines the run answered
          = <span data-prov="own" data-repro="run:SAMPLE-0001:matched">7</span> ÷ <span data-prov="own" data-repro="run:SAMPLE-0001:examined">10</span>
          = <span data-prov="own" data-repro="run:SAMPLE-0001:coverage">70.00%</span></code></pre>
   <p>Working it through for the sample:
   <span data-prov="own" data-repro="run:SAMPLE-0001:matched">7</span> matched,
-  divided by <span data-prov="own" data-repro="run:SAMPLE-0001:examined">10</span>
-  examined, is
-  <span data-prov="own" data-repro="run:SAMPLE-0001:coverage">70.00%</span>.</p>
-  <p>Two things about that division. The denominator is lines <em>examined</em>,
-  not lines in the file: a line nobody looked at cannot count against a pattern
-  set. And the result is held as basis points — hundredths of a per cent — as a
+  divided by the <span data-prov="own" data-repro="run:SAMPLE-0001:examined">10</span>
+  lines the run answered, is
+  <span data-prov="own" data-repro="run:SAMPLE-0001:coverage">70.00%</span>. This
+  run examined ten lines and abandoned
+  <span data-prov="own" data-repro="run:SAMPLE-0001:abandoned">0</span> of them on
+  the match budget, so the lines it examined and the lines it answered are the
+  same ten here. Where they are not, the figure prints how many were left out.</p>
+  <p>Two things about that division. The denominator is the lines the run
+  <em>answered</em>: a line nobody looked at cannot count against a pattern set,
+  and neither can a line whose matching was stopped before it could answer. And
+  the result is held as basis points — hundredths of a per cent — as a
   whole number, truncated
   downwards, so that a hundred per cent is
   <span data-prov="default">10000</span>. It is never a floating-point number and
@@ -322,7 +334,9 @@
   <ul data-section="limits">
     <li>This is a pre-flight check on a pattern set, not a replacement for watching _grokparsefailure in the pipeline you actually run.</li>
     <li>Matching is done by github.com/dlclark/regexp2, which is not the engine Logstash runs, so a line can match here and not there, or there and not here.</li>
-    <li>It reads one grok filter as an ordered, first-match-wins list; a configuration with a conditional, a second grok filter, another filter plugin, or break_on_match set to false is reported as not modelled and gets no coverage figure at all.</li>
+    <li>It reads one grok filter as an ordered, first-match-wins list; a configuration with a conditional, a second grok filter, another filter plugin in the same filter section, no grok filter it can find at all, or break_on_match set to false is reported as not modelled and gets no coverage figure at all. Plugins in the input and output sections are not filters and are walked past.</li>
+    <li>It reads a quoted string in a configuration exactly as a default Logstash does, which is to process no escape sequences at all, so a pipeline that turns config.support_escapes on compiles a different expression from the one tested here.</li>
+    <li>A line whose matching ran past its budget was neither matched nor ruled out, so it is left out of the coverage figure rather than counted against the pattern set, and the figure says how many were left out.</li>
     <li>Three patterns in the shipped library do not compile on this engine; they are named on screen, never counted as a pattern that fired nothing.</li>
     <li>It does not convert captured values, so a value that would fail an int or float conversion at runtime is reported here as a value that arrived.</li>
     <li>Everything it says is about the lines in the file you gave it, and nothing about traffic that is not in that file.</li>

@@ -581,6 +581,7 @@ class Report {
     required this.notExamined,
     required this.notExaminedReason,
     required this.coverageKnown,
+    required this.coverageUnknownReason,
     required this.coverageBp,
     required this.coverage,
     required this.coverageNumerator,
@@ -627,6 +628,11 @@ class Report {
   /// matched; the absence of a figure means nothing was measured, and the two
   /// are not the same.
   final bool coverageKnown;
+
+  /// Why a run that happened produced no figure, in the words the binary uses,
+  /// or empty when there is a figure or another sentence on the screen already
+  /// explains the absence.
+  final String coverageUnknownReason;
   final int coverageBp;
   final String coverage;
   final String coverageNumerator;
@@ -670,6 +676,7 @@ class Report {
         notExamined: j['notExamined'] as int,
         notExaminedReason: j['notExaminedReason'] as String,
         coverageKnown: j['coverageKnown'] as bool,
+        coverageUnknownReason: j['coverageUnknownReason'] as String? ?? '',
         coverageBp: j['coverageBp'] as int,
         coverage: j['coverage'] as String,
         coverageNumerator: j['coverageNumerator'] as String,

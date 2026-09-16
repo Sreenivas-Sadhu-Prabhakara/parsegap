@@ -92,8 +92,21 @@ type EntryReport struct {
 	DuplicateNames []string
 	// Hits is how many examined lines this expression won.
 	Hits int
-	// ShareBp is Hits over the number of lines examined, in basis points, or
-	// ShareUnknown when there is nothing to divide by.
+	// Tried is how many examined lines this expression was ANSWERED on: the
+	// engine was asked and said yes or no. It is not the number of lines
+	// examined. A line is not tried against this expression when an earlier
+	// expression won it, and it is not tried against it when an earlier
+	// expression's attempt ran out of budget, because the line loop stops
+	// there. Hits of zero means "dead weight" only when this is above zero.
+	Tried int
+	// AbandonedOn is how many attempts on THIS expression ran past the match
+	// budget.
+	AbandonedOn int
+	// NotReachedBudget is how many lines never got as far as this expression
+	// because an earlier one's attempt was abandoned.
+	NotReachedBudget int
+	// ShareBp is Hits over the number of lines the run answered, in basis
+	// points, or ShareUnknown when there is nothing to divide by.
 	ShareBp int
 }
 
@@ -186,6 +199,33 @@ type Report struct {
 
 // Count is how many findings the report carries.
 func (r Report) Count() int { return len(r.Findings) }
+
+// Answered is how many of the examined lines the run actually got an answer
+// for, and is the coverage denominator.
+//
+// It is Examined minus Abandoned. A line whose matching ran past the budget was
+// looked at and produced nothing: it was neither matched nor ruled out, which is
+// what the PGP-LINE-BUDGET-SPENT rule says in the words a reader sees. Counting
+// it in the denominator would count it as a line the pattern set failed to
+// cover, which is precisely the thing the rule says the app does not know.
+func (r Report) Answered() int {
+	n := r.Examined - r.Abandoned
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// CoverageUnknownReason says why a run that happened produced no figure. It is
+// only ever called when the run was OK, the set was modelled, and the division
+// still had nothing to divide by.
+func (r Report) CoverageUnknownReason() string {
+	if r.Examined == 0 {
+		return "the run examined no lines, so there was nothing to divide by"
+	}
+	return "every one of the " + strconv.Itoa(r.Examined) +
+		" lines examined ran past the match budget, so the run answered none of them"
+}
 
 // CoveragePercent renders the coverage figure the way every surface prints it,
 // or an em-dash when there is no honest figure to print. A quantised number

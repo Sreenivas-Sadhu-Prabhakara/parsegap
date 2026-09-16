@@ -65,7 +65,7 @@ INSERT INTO run_finding (profile_id, run_id, finding_no, rule_code, tier,
                          detail, excerpt, rule_title, leaves_open)
 SELECT 1, r.id, 1, 'PGP-PAT-NEVER-FIRED', fr.tier,
        'pattern-set', 'sample-nginx.conf', 6, 3,
-       'pattern 3 compiled and was tried against 10 lines, and won none of them', '%{SYSLOGTIMESTAMP:timestamp} %{SYSLOGHOST:[host][hostname]} %{DATA:[process][name]}: %{GREEDYDATA:message}', fr.title, fr.leaves_open
+       'pattern 3 compiled and was tried against 3 lines, and won none of them', '%{SYSLOGTIMESTAMP:timestamp} %{SYSLOGHOST:[host][hostname]} %{DATA:[process][name]}: %{GREEDYDATA:message}', fr.title, fr.leaves_open
   FROM run_report r, finding_rule fr
  WHERE r.profile_id = 1 AND r.reference = 'SAMPLE-0001'
    AND fr.profile_id = 1 AND fr.code = 'PGP-PAT-NEVER-FIRED'
@@ -95,7 +95,7 @@ INSERT INTO run_finding (profile_id, run_id, finding_no, rule_code, tier,
                          detail, excerpt, rule_title, leaves_open)
 SELECT 1, r.id, 4, 'PGP-FIELD-ALWAYS-EMPTY', fr.tier,
        'pattern-set', 'sample-nginx.conf', 4, 1,
-       'pattern 1 declares http.request.referrer, and none of the 5 lines it matched gave it a value', '%{IPORHOST:[source][address]} - %{NOTSPACE:[user][name]} \[%{HTTPDATE:timestamp}\] "%{WORD:[http][request][method]} %{NOTSPACE:[url][original]} HTTP/%{NUMBER:[http][version]}" %{NUMBER:[http][response…', fr.title, fr.leaves_open
+       'pattern 1 declares http.request.referrer, and none of the 5 lines it matched gave it a value', '%{IPORHOST:[source][address]} - %{NOTSPACE:[user][name]} \[%{HTTPDATE:timestamp}\] \"%{WORD:[http][request][method]} %{NOTSPACE:[url][original]} HTTP/%{NUMBER:[http][version]}\" %{NUMBER:[http][respon…', fr.title, fr.leaves_open
   FROM run_report r, finding_rule fr
  WHERE r.profile_id = 1 AND r.reference = 'SAMPLE-0001'
    AND fr.profile_id = 1 AND fr.code = 'PGP-FIELD-ALWAYS-EMPTY'

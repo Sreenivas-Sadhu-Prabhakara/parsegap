@@ -4197,7 +4197,7 @@ ON CONFLICT (profile_id, code) DO UPDATE
        leaves_open = EXCLUDED.leaves_open
  WHERE finding_rule.source = 'seed';
 INSERT INTO finding_rule (profile_id, code, title, tier, leaves_open, source)
-VALUES (1, 'PGP-PAT-NEVER-FIRED', 'The pattern compiled and was tried, and no line in this log reached it.', 2, 'A pattern can be silent because the traffic that needs it is absent from this sample, or because an earlier pattern in the list matched those lines first. This report does not distinguish the two, and neither is a reason to delete the pattern.', 'seed')
+VALUES (1, 'PGP-PAT-NEVER-FIRED', 'The pattern compiled and was tried, and no line in this log reached it.', 2, 'A pattern can be silent because the traffic that needs it is absent from this sample, or because an earlier pattern in the list matched those lines first, or because an attempt ran out of budget before this pattern was reached. This report does not distinguish them, the count beside the finding is the number of lines the pattern was actually answered on, and none of the three is a reason to delete the pattern.', 'seed')
 ON CONFLICT (profile_id, code) DO UPDATE
    SET title       = EXCLUDED.title,
        tier        = EXCLUDED.tier,
@@ -4211,7 +4211,7 @@ ON CONFLICT (profile_id, code) DO UPDATE
        leaves_open = EXCLUDED.leaves_open
  WHERE finding_rule.source = 'seed';
 INSERT INTO finding_rule (profile_id, code, title, tier, leaves_open, source)
-VALUES (1, 'PGP-LINE-BUDGET-SPENT', 'Matching this line ran past its budget and was abandoned, so the line was neither matched nor ruled out.', 3, 'A line that ran out of budget might have matched had it been given longer. It is counted separately for that reason and is not part of the unmatched total.', 'seed')
+VALUES (1, 'PGP-LINE-BUDGET-SPENT', 'Matching this line ran past its budget and was abandoned, so the line was neither matched nor ruled out.', 3, 'A line that ran out of budget might have matched had it been given longer. It is counted separately for that reason: it is not part of the unmatched total, and it is not in the coverage denominator either, because nothing was determined about it.', 'seed')
 ON CONFLICT (profile_id, code) DO UPDATE
    SET title       = EXCLUDED.title,
        tier        = EXCLUDED.tier,

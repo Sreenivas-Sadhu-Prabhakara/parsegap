@@ -234,11 +234,84 @@ func TestALineThatRunsPastItsBudgetIsItsOwnCategory(t *testing.T) {
 	if f.LocationLine != 1 || f.LocationKind != LocationLog {
 		t.Errorf("finding anchored at %s:%d", f.LocationKind, f.LocationLine)
 	}
-	// Coverage is over the lines that were examined, and an abandoned line was
-	// examined and matched nothing, so it counts against coverage rather than
-	// being quietly removed from the denominator.
-	if rep.Examined != 1 || rep.CoverageBp != 0 {
-		t.Errorf("examined = %d, coverage = %d bp", rep.Examined, rep.CoverageBp)
+	// Coverage is over the lines the run ANSWERED, and this line was not one of
+	// them: the attempt was stopped, so the line was neither matched nor ruled
+	// out. That is what the rule beside the finding says in the words a reader
+	// sees, so counting the line as a line the pattern set failed to cover would
+	// contradict it. With the only line abandoned there is nothing to divide by
+	// and there is no figure at all -- not a zero, which would be a measurement.
+	if rep.Examined != 1 || rep.Abandoned != 1 {
+		t.Errorf("examined = %d, abandoned = %d", rep.Examined, rep.Abandoned)
+	}
+	if rep.Answered() != 0 || rep.CoverageBp != ShareUnknown {
+		t.Errorf("answered = %d, coverage = %d bp, want no figure", rep.Answered(), rep.CoverageBp)
+	}
+	if text := rep.Text(TextOptions{}); !strings.Contains(text, "no coverage figure") {
+		t.Errorf("a run that answered nothing still printed a figure:\n%s", text)
+	}
+}
+
+// A line abandoned on the budget is left out of the coverage denominator, and
+// the figure says so beside itself rather than leaving a reader to work out why
+// the division does not use the number of lines examined.
+func TestAbandonedLinesAreOutOfTheCoverageDenominatorAndSaidToBe(t *testing.T) {
+	set := "^(a+)+$\n%{WORD:[log][word]}\n"
+	log := strings.Repeat(strings.Repeat("a", 40)+"!\n", 2) + "hello world\nhello there\nhello again\n"
+	rep := run(t, set, log, func(in *EvaluateInput) {
+		in.Settings.MatchBudgetMs = 50
+	})
+
+	if rep.Examined != 5 || rep.Abandoned != 2 || rep.Matched != 3 {
+		t.Fatalf("examined %d, abandoned %d, matched %d", rep.Examined, rep.Abandoned, rep.Matched)
+	}
+	// Three of the five lines were answered, and all three matched. The other
+	// two determined nothing, so they are in neither half of the division.
+	if rep.Answered() != 3 || rep.CoverageBp != 10000 {
+		t.Errorf("answered = %d, coverage = %d bp, want 3 and 10000", rep.Answered(), rep.CoverageBp)
+	}
+	text := rep.Text(TextOptions{})
+	if !strings.Contains(text, "= 3 ÷ 3") {
+		t.Errorf("the printed division does not use the answered lines:\n%s", text)
+	}
+	if !strings.Contains(text, "2 of the 5 lines examined ran past the match budget") {
+		t.Errorf("the figure does not say what was left out of it:\n%s", text)
+	}
+	// The first pattern was answered on the three ordinary lines and abandoned
+	// on the two pathological ones, so it IS a never-fired verdict -- and the
+	// sentence says three, the number of lines it was actually answered on, not
+	// five, and names the two it never answered.
+	f := mustOneFinding(t, rep, CodePatternNeverFired)
+	if !strings.Contains(f.Detail, "tried against 3 lines") {
+		t.Errorf("never-fired detail counts lines it was never answered on: %s", f.Detail)
+	}
+	if !strings.Contains(f.Detail, "2 lines ran past the budget on this pattern itself") {
+		t.Errorf("never-fired detail does not say what it was never answered on: %s", f.Detail)
+	}
+}
+
+// THE TIMEOUT FORM OF THE SILENT DEAD PATTERN. A pattern the run never reached,
+// because every attempt before it ran out of budget, has a hit count of zero
+// that is not a measurement. Calling it dead weight would tell a reader to
+// delete a pattern that matches every line in the file.
+func TestAPatternNothingEverReachedIsNotCalledDeadWeight(t *testing.T) {
+	set := "^(a+)+$\n%{GREEDYDATA:[event][original]}\n"
+	log := strings.Repeat(strings.Repeat("a", 40)+"!\n", 3)
+	rep := run(t, set, log, func(in *EvaluateInput) {
+		in.Settings.MatchBudgetMs = 50
+	})
+
+	if rep.Examined != 3 || rep.Abandoned != 3 {
+		t.Fatalf("examined %d, abandoned %d", rep.Examined, rep.Abandoned)
+	}
+	if rep.Entries[1].Tried != 0 || rep.Entries[1].NotReachedBudget != 3 {
+		t.Fatalf("second pattern: tried %d, not reached %d",
+			rep.Entries[1].Tried, rep.Entries[1].NotReachedBudget)
+	}
+	if found := findingsWithCode(rep, CodePatternNeverFired); len(found) != 0 {
+		t.Fatalf("never-fired findings = %d, want 0: %+v", len(found), found)
+	}
+	if text := rep.Text(TextOptions{}); strings.Contains(text, "was tried against 3 lines") {
+		t.Errorf("a pattern that was tried against no line is said to have been tried against three:\n%s", text)
 	}
 }
 

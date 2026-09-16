@@ -109,6 +109,60 @@ func TestTheWholeShippedLibraryCompilesExceptTheRecordedDivergences(t *testing.T
 		compiled, len(all), domain.EngineName(), len(expected))
 }
 
+// The OTHER half of the engine choice, taken the same way.
+//
+// The README and the landing page both tell a reader why the matching is not
+// done with Go's own regexp package, and both put a number on it. A number on a
+// page that no test re-takes is a number that rots, and the direction it rots in
+// here is an overstatement: it is tempting to write that the standard library
+// cannot compile the library at all, and it compiles more than half of it. What
+// it cannot compile is the core -- BASE10NUM, IPV4 and everything built on them
+// -- which is what makes it unusable for this, and that is what the pages say.
+func TestTheStandardLibraryMeasurementOnThePagesIsCurrent(t *testing.T) {
+	want := map[string]struct{ total, refused int }{
+		domain.LibraryECSv1:  {total: 362, refused: 165},
+		domain.LibraryLegacy: {total: 317, refused: 130},
+	}
+	for name, figures := range want {
+		lib, err := ShippedLibrary(name)
+		if err != nil {
+			t.Fatalf("build %s: %v", name, err)
+		}
+		refused, total := 0, 0
+		for _, p := range lib.All() {
+			total++
+			exp := domain.Expand("%{"+p.Name+"}", lib)
+			if !exp.Resolved() {
+				refused++
+				continue
+			}
+			if _, err := regexp.Compile(exp.Source); err != nil {
+				refused++
+			}
+		}
+		if total != figures.total || refused != figures.refused {
+			t.Errorf("%s: regexp (RE2) refuses %d of %d patterns; the pages say %d of %d",
+				name, refused, total, figures.refused, figures.total)
+		}
+	}
+	// The two patterns the pages name by hand, because they are the reason the
+	// standard library is not an option: everything the core is built on goes
+	// with them.
+	for _, name := range []string{"BASE10NUM", "IPV4"} {
+		lib, err := ShippedLibrary(domain.LibraryECSv1)
+		if err != nil {
+			t.Fatalf("build the library: %v", err)
+		}
+		exp := domain.Expand("%{"+name+"}", lib)
+		if !exp.Resolved() {
+			t.Fatalf("%%{%s} does not resolve at all", name)
+		}
+		if _, err := regexp.Compile(exp.Source); err == nil {
+			t.Errorf("the pages say RE2 refuses %%{%s} and it compiled", name)
+		}
+	}
+}
+
 // A definition in the corpus that is not the line it says it came from is a
 // fabricated citation, which is the worst defect this can ship.
 func TestShippedDefinitionsAreVerbatim(t *testing.T) {

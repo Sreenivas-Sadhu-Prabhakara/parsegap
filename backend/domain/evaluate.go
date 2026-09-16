@@ -56,7 +56,7 @@ func Evaluate(in EvaluateInput) Report {
 		EngineNote:          EngineNote,
 		CoverageBp:          ShareUnknown,
 		CoverageNumerator:   "lines a pattern matched",
-		CoverageDenominator: "lines examined",
+		CoverageDenominator: "lines the run answered",
 		TierCounts:          map[Tier]int{},
 		LogBytes:            len(in.LogText),
 		LogLimitBytes:       settings.MaxLogBytes,
@@ -140,6 +140,8 @@ func Evaluate(in EvaluateInput) Report {
 	switch {
 	case len(lines) == 0:
 		rep.NeutralReason = "the log holds no lines, so nothing was matched against"
+	case len(entries) == 0:
+		rep.NeutralReason = "no expression was read out of the pattern set, so nothing was tried against the log"
 	case compiled == 0:
 		rep.NeutralReason = "no expression in the set compiled, so nothing was tried against the log"
 	default:
@@ -346,6 +348,12 @@ func runLines(rep *Report, entries []EntryReport, matchers []*Matcher, lines []s
 
 	abandoned := abandonedLines{counts: map[string]int{}, first: map[string]Exemplar{}}
 
+	// abandonedAt[i] is how many lines were abandoned while expression i was
+	// being tried. Every expression AFTER i was never reached on those lines,
+	// which is what stops a pattern nothing ever asked about being called dead
+	// weight further down.
+	abandonedAt := make([]int, len(entries))
+
 	for idx, text := range lines {
 		lineNo := idx + 1
 
@@ -373,9 +381,15 @@ func runLines(rep *Report, entries []EntryReport, matchers []*Matcher, lines []s
 			}
 			outcome := matchers[i].Match(text)
 			if outcome.Abandoned {
+				// The engine was asked and did not answer. This line is not a
+				// miss for this expression, and it is not anything at all for
+				// the expressions after it: the loop stops here.
+				entries[i].AbandonedOn++
+				abandonedAt[i]++
 				abandonReason = outcome.Reason
 				break
 			}
+			entries[i].Tried++
 			if !outcome.Matched {
 				continue
 			}
@@ -413,13 +427,23 @@ func runLines(rep *Report, entries []EntryReport, matchers []*Matcher, lines []s
 		}
 	}
 
+	notReached := 0
 	for i := range entries {
 		entries[i].Fields = fieldStats[i]
-		entries[i].ShareBp = ShareOf(entries[i].Hits, rep.Examined)
+		entries[i].ShareBp = ShareOf(entries[i].Hits, rep.Answered())
+		entries[i].NotReachedBudget = notReached
+		notReached += abandonedAt[i]
 	}
 
 	rep.Clusters, rep.ClustersOmitted, rep.ClusterLinesOmitted = clusters.clusters(settings.MaxClusters)
-	rep.CoverageBp = ShareOf(rep.Matched, rep.Examined)
+	// The denominator is the lines the run ANSWERED, not the lines it examined.
+	// A line whose matching was abandoned on the budget was neither matched nor
+	// ruled out -- every surface of this app says so, including the rule text
+	// for PGP-LINE-BUDGET-SPENT -- so counting it as a line the pattern set
+	// failed to cover would contradict the app's own sentence. It is left out
+	// of the figure for the same reason a line that was never examined is, and
+	// every surface that prints the figure prints how many were left out.
+	rep.CoverageBp = ShareOf(rep.Matched, rep.Answered())
 	return abandoned
 }
 
@@ -491,13 +515,53 @@ func lineFindings(rep *Report, entries []EntryReport, lines []string, settings R
 		})
 	}
 
-	// A pattern that was tried and never fired. This is produced ONLY for an
-	// expression that compiled: an expression that did not compile has a hit
-	// count of zero because no measurement was taken, and calling that dead
-	// weight would tell a reader to delete a pattern that works in production.
+	// A pattern that was tried and never fired.
+	//
+	// Three zeros exist and only one of them is this finding:
+	//
+	//   - an expression that did not compile has a hit count of zero because no
+	//     measurement was taken;
+	//   - an expression no line ever got an answer from -- every attempt on it,
+	//     or on an earlier expression, ran out of budget -- has a hit count of
+	//     zero for the same reason;
+	//   - an expression that WAS answered, or that lines reached the set for and
+	//     an earlier pattern won first, has a hit count of zero because it is a
+	//     measurement. That one is this finding.
+	//
+	// Calling either of the first two dead weight would tell a reader to delete
+	// a pattern that works in production, which is the one verdict this app must
+	// never reach by accident. The count in the sentence is the number of lines
+	// this expression was ANSWERED on, not the number the run examined, because
+	// those stop being the same number the moment anything is abandoned.
 	for _, e := range entries {
 		if !e.Compiled() || e.Hits > 0 {
 			continue
+		}
+		// Of the lines examined, the ones that neither reached this expression
+		// nor were answered by it because a match attempt was abandoned. If
+		// that accounts for all of them, nothing was learned about this
+		// expression and there is no verdict to give.
+		budget := e.AbandonedOn + e.NotReachedBudget
+		wonEarlier := rep.Examined - e.Tried - budget
+		if wonEarlier < 0 {
+			wonEarlier = 0
+		}
+		if e.Tried == 0 && wonEarlier == 0 {
+			continue
+		}
+		detail := fmt.Sprintf("pattern %d compiled and was tried against %s, and won none of them",
+			e.Index, plural(e.Tried, "line", "lines"))
+		if e.Tried == 0 {
+			detail = fmt.Sprintf("pattern %d compiled and won no line: %s reached the set and an earlier pattern matched each of them first",
+				e.Index, plural(wonEarlier, "line", "lines"))
+		}
+		if e.NotReachedBudget > 0 {
+			detail += fmt.Sprintf("; %s never reached it, because an earlier pattern's attempt ran out of budget first",
+				plural(e.NotReachedBudget, "line", "lines"))
+		}
+		if e.AbandonedOn > 0 {
+			detail += fmt.Sprintf("; %s ran past the budget on this pattern itself and were neither matched nor ruled out",
+				plural(e.AbandonedOn, "line", "lines"))
 		}
 		out = append(out, Finding{
 			Code:         CodePatternNeverFired,
@@ -505,9 +569,8 @@ func lineFindings(rep *Report, entries []EntryReport, lines []string, settings R
 			LocationName: rep.PatternSetName,
 			LocationLine: e.Line,
 			EntryIndex:   e.Index,
-			Detail: fmt.Sprintf("pattern %d compiled and was tried against %s, and won none of them",
-				e.Index, plural(rep.Examined, "line", "lines")),
-			Excerpt: e.Expression,
+			Detail:       detail,
+			Excerpt:      e.Expression,
 		})
 	}
 	return out

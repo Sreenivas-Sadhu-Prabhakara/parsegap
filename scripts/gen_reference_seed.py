@@ -93,8 +93,10 @@ RULES = [
     ("PGP-PAT-NEVER-FIRED", 2,
      "The pattern compiled and was tried, and no line in this log reached it.",
      "A pattern can be silent because the traffic that needs it is absent from this sample, or "
-     "because an earlier pattern in the list matched those lines first. This report does not "
-     "distinguish the two, and neither is a reason to delete the pattern."),
+     "because an earlier pattern in the list matched those lines first, or because an attempt ran "
+     "out of budget before this pattern was reached. This report does not distinguish them, the "
+     "count beside the finding is the number of lines the pattern was actually answered on, and "
+     "none of the three is a reason to delete the pattern."),
     ("PGP-LINE-FELL-THROUGH", 3,
      "Lines of this shape reached the end of the list without matching anything.",
      "Lines are grouped by a normalised shape, so two genuinely different messages that normalise "
@@ -103,7 +105,8 @@ RULES = [
      "Matching this line ran past its budget and was abandoned, so the line was neither matched nor "
      "ruled out.",
      "A line that ran out of budget might have matched had it been given longer. It is counted "
-     "separately for that reason and is not part of the unmatched total."),
+     "separately for that reason: it is not part of the unmatched total, and it is not in the "
+     "coverage denominator either, because nothing was determined about it."),
     ("PGP-LINE-NOT-EXAMINED", 3,
      "The run stopped before these lines, so nothing was tried against them.",
      "Nothing at all is known about these lines. They are excluded from the coverage denominator "

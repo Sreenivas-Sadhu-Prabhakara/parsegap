@@ -561,7 +561,7 @@
       "form": "logstash",
       "modelled": true,
       "expressions": [
-        "\\d+ \"q\" \\ \t x"
+        "\\d+ \\\"q\\\" \\\\ \\t x"
       ],
       "lines": [
         1

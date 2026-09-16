@@ -93,9 +93,17 @@ func (s PatternSet) Modelled() bool {
 
 // ParsePatternSet reads a pattern set out of text.
 //
-// The form is detected rather than declared: a text holding a grok block is
-// read as a configuration fragment, and anything else is read as one expression
-// per line.
+// The form is detected rather than declared, and a configuration is detected on
+// its own evidence -- an input/filter/output section, or a plugin block with a
+// `setting => value` in it -- and NOT on the presence of a grok filter.
+//
+// That distinction is the whole point. A configuration holding a conditional,
+// or a dissect filter, and no grok filter at all is still a configuration; read
+// instead as one-expression-per-line it would become a list of "patterns" like
+// `filter {` and `}`, and that list would be given a coverage percentage. A
+// percentage of something nobody wrote is worse than no percentage, so anything
+// that reads as a configuration goes to the configuration reader, which says
+// what it could not model and withholds the figure.
 func ParsePatternSet(src, name string) PatternSet {
 	if looksLikeLogstash(src) {
 		return parseLogstash(src, name)
@@ -103,12 +111,94 @@ func ParsePatternSet(src, name string) PatternSet {
 	return parseList(src, name)
 }
 
-// looksLikeLogstash reports whether the text holds a `grok {` outside a string.
+// looksLikeLogstash reports whether the text is a configuration fragment rather
+// than a list of expressions.
+//
+// Three pieces of evidence, all of them outside a string, and each one chosen so
+// that a list of grok expressions cannot produce it:
+//
+//   - a `grok {` block anywhere;
+//   - a section header -- `input {`, `filter {` or `output {` -- at the top
+//     level;
+//   - a plugin block, `word {` where word is a plugin name, holding a `=>`.
+//
+// The third is the one that needs care, because a grok expression can hold
+// braces: `\d{2,4}` tokenises as a word followed by `{`. It cannot hold a `=>`
+// setting inside those braces, which is why the arrow is required.
 func looksLikeLogstash(src string) bool {
 	toks := tokenise(src)
+	depth := 0
 	for i, t := range toks {
-		if t.kind == tokWord && t.text == "grok" && i+1 < len(toks) && toks[i+1].kind == tokPunct && toks[i+1].text == "{" {
+		if t.kind == tokPunct {
+			switch t.text {
+			case "{":
+				depth++
+			case "}":
+				if depth > 0 {
+					depth--
+				}
+			}
+			continue
+		}
+		if t.kind != tokWord || i+1 >= len(toks) ||
+			toks[i+1].kind != tokPunct || toks[i+1].text != "{" {
+			continue
+		}
+		switch {
+		case t.text == "grok":
 			return true
+		case depth == 0 && isSectionWord(t.text):
+			return true
+		case depth <= 1 && isPluginWord(t.text) && blockHasSetting(toks, i+1):
+			return true
+		}
+	}
+	return false
+}
+
+// isSectionWord names the three sections of a pipeline configuration.
+func isSectionWord(word string) bool {
+	switch word {
+	case "input", "filter", "output":
+		return true
+	}
+	return false
+}
+
+// isPluginWord reports whether a word could be a Logstash plugin name. Plugin
+// names are lower case with underscores and digits; an upper-case name, or
+// anything carrying a backslash or a percent sign, is a piece of a regular
+// expression and not a plugin.
+func isPluginWord(word string) bool {
+	if word == "" || word[0] < 'a' || word[0] > 'z' {
+		return false
+	}
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// blockHasSetting reports whether the block opening at open holds a `=>`.
+func blockHasSetting(toks []token, open int) bool {
+	depth := 0
+	for i := open; i < len(toks); i++ {
+		switch {
+		case toks[i].kind == tokArrow && depth > 0:
+			return true
+		case toks[i].kind != tokPunct:
+		case toks[i].text == "{":
+			depth++
+		case toks[i].text == "}":
+			depth--
+			if depth <= 0 {
+				return false
+			}
 		}
 	}
 	return false
@@ -199,13 +289,33 @@ func isConfigBreak(c byte) bool {
 		c == '"' || c == '\'' || c == '{' || c == '}' || c == '[' || c == ']' || c == ',' || c == '='
 }
 
-// readConfigString reads one quoted string and undoes Logstash's escaping.
+// readConfigString reads one quoted string the way Logstash reads one.
 //
-// Logstash's configuration grammar unescapes \\ \" \' \n \r \t and leaves every
-// other backslash sequence exactly as written, which is what lets a grok
-// pattern carry \d and \s without doubling them. This follows that rule, and
-// the honest-limits block says so, because getting it wrong in either direction
-// changes which expression was tested.
+// A backslash before the closing quote does not end the string, and the value is
+// the text between the quotes EXACTLY as written. Both halves of that are the
+// upstream grammar, not a choice made here:
+//
+//	double_quoted_string: '"' ( '\"' / !'"' . )* '"'
+//	single_quoted_string: "'" ( "\'" / !"'" . )* "'"
+//
+// -- logstash v8.15.0, logstash-core/lib/logstash/config/grammar.treetop --
+// and LogStash::Config::AST::String#compile in config_ast.rb, which is
+//
+//	if get_meta(PROCESS_ESCAPE_SEQUENCES)
+//	  Unicode.wrap(LogStash::Config::StringEscape.process_escapes(text_value[1...-1]))
+//	else
+//	  Unicode.wrap(text_value[1...-1])
+//
+// so \\ \" \' \n \r \t \0 are processed only when config.support_escapes is on,
+// and that setting's default is false -- logstash v8.15.0,
+// docs/static/settings-file.asciidoc, the config.support_escapes row.
+//
+// So this reader does NOT unescape. An earlier version did, which meant that a
+// pattern written "%{WORD:a}\\.%{WORD:b}" was tested here as \. -- a literal dot
+// -- while a default Logstash compiles \\. -- a literal backslash. That is the
+// coverage figure inverted on the one number this app sells. The honest-limits
+// block names the remaining gap: a pipeline that turns config.support_escapes
+// on is read differently here.
 func readConfigString(src string) (value string, width, lines int) {
 	quote := src[0]
 	var b strings.Builder
@@ -213,23 +323,10 @@ func readConfigString(src string) (value string, width, lines int) {
 	for i < len(src) {
 		c := src[i]
 		if c == '\\' && i+1 < len(src) {
-			switch src[i+1] {
-			case '\\':
-				b.WriteByte('\\')
-			case '"':
-				b.WriteByte('"')
-			case '\'':
-				b.WriteByte('\'')
-			case 'n':
-				b.WriteByte('\n')
-			case 'r':
-				b.WriteByte('\r')
-			case 't':
-				b.WriteByte('\t')
-			default:
-				b.WriteByte('\\')
-				b.WriteByte(src[i+1])
-			}
+			// Kept verbatim, both bytes: the backslash is part of the value.
+			// It is consumed as a pair only so that \" does not end the string.
+			b.WriteByte('\\')
+			b.WriteByte(src[i+1])
 			if src[i+1] == '\n' {
 				lines++
 			}
@@ -254,9 +351,31 @@ func parseLogstash(src, name string) PatternSet {
 	set := PatternSet{Form: FormLogstash, Name: name, Definitions: map[string]string{}, DefinitionLines: map[string]int{}}
 	toks := tokenise(src)
 
+	// The walker keeps the section it is inside, because the section is what
+	// decides whether a plugin block is a filter. `beats` in an input section
+	// and `elasticsearch` in an output section are not filters, and saying they
+	// are would be a false sentence AND would withhold the coverage figure from
+	// the commonest file a user will point this at: a whole pipeline holding one
+	// grok filter. Neither can rewrite a line between filters, which is what
+	// PGP-CFG-OTHER-FILTER is about, so they are walked past in silence.
+	type section struct {
+		name string
+		end  int
+	}
+	var sections []section
+	inside := func() string {
+		if len(sections) == 0 {
+			return ""
+		}
+		return sections[len(sections)-1].name
+	}
+
 	grokBlocks := 0
 	i := 0
 	for i < len(toks) {
+		for len(sections) > 0 && i >= sections[len(sections)-1].end {
+			sections = sections[:len(sections)-1]
+		}
 		t := toks[i]
 		if t.kind == tokWord && (t.text == "if" || t.text == "else" || t.text == "elsif") {
 			set.note(CodeConfigConditional, t.line,
@@ -269,7 +388,9 @@ func parseLogstash(src, name string) PatternSet {
 			body, next := blockTokens(toks, i+1)
 			switch blockName {
 			case "filter", "input", "output", "codec":
-				// A section, not a plugin. Walk into it.
+				// A section, not a plugin. Walk into it, remembering which one
+				// it is until the walk leaves it again.
+				sections = append(sections, section{name: blockName, end: next})
 				i += 2
 				continue
 			case "grok":
@@ -281,8 +402,13 @@ func parseLogstash(src, name string) PatternSet {
 						"this is grok filter number "+fmt.Sprint(grokBlocks)+" in the file; only the first was read", "")
 				}
 			default:
-				set.note(CodeConfigOtherFilter, t.line,
-					fmt.Sprintf("the filter %q sits in the same configuration", blockName), "")
+				// A plugin. Only one inside a filter section -- or in a bare
+				// fragment, which is a filter fragment -- can change a line
+				// before grok sees it.
+				if where := inside(); where == "filter" || where == "" {
+					set.note(CodeConfigOtherFilter, t.line,
+						fmt.Sprintf("the filter %q sits in the same configuration", blockName), "")
+				}
 			}
 			i = next
 			continue

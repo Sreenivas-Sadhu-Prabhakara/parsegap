@@ -134,7 +134,14 @@ class _RunsScreenState extends State<RunsScreen> {
               label: 'Coverage',
               value: open.coverage,
               numerator: '${open.matched} lines a pattern matched',
-              denominator: '${open.examined} lines examined',
+              denominator: '${open.examined - open.abandoned} '
+                  'lines the run answered',
+              caveat: open.abandoned > 0
+                  ? '${open.abandoned} of the ${open.examined} lines examined ran '
+                      'past the match budget and are not in this figure: a stopped '
+                      'attempt says nothing about whether the line would have '
+                      'matched.'
+                  : '',
             ),
           const SizedBox(height: 12),
           _RunCounts(run: open),

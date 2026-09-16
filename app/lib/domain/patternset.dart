@@ -156,15 +156,75 @@ class _Token {
   final int line;
 }
 
+/// Whether the text is a configuration fragment rather than a list of
+/// expressions.
+///
+/// Three pieces of evidence, all outside a string: a `grok {` block anywhere, a
+/// section header at the top level, or a plugin block holding a `=>`. A
+/// configuration with no grok filter in it is still a configuration, and
+/// reading it as one expression per line would turn `filter {` and `}` into
+/// patterns and hand the result a coverage percentage.
 bool _looksLikeLogstash(String src) {
   final toks = _tokenise(src);
+  var depth = 0;
   for (var i = 0; i < toks.length; i++) {
-    if (toks[i].kind == _Kind.word &&
-        toks[i].text == 'grok' &&
-        i + 1 < toks.length &&
-        toks[i + 1].kind == _Kind.punct &&
-        toks[i + 1].text == '{') {
+    final t = toks[i];
+    if (t.kind == _Kind.punct) {
+      if (t.text == '{') {
+        depth++;
+      } else if (t.text == '}' && depth > 0) {
+        depth--;
+      }
+      continue;
+    }
+    if (t.kind != _Kind.word ||
+        i + 1 >= toks.length ||
+        toks[i + 1].kind != _Kind.punct ||
+        toks[i + 1].text != '{') {
+      continue;
+    }
+    if (t.text == 'grok') {
       return true;
+    }
+    if (depth == 0 && _isSectionWord(t.text)) {
+      return true;
+    }
+    if (depth <= 1 && _isPluginWord(t.text) && _blockHasSetting(toks, i + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _isSectionWord(String word) =>
+    word == 'input' || word == 'filter' || word == 'output';
+
+/// Plugin names are lower case with underscores and digits. Anything else
+/// carrying a brace after it is a piece of a regular expression, not a plugin.
+bool _isPluginWord(String word) {
+  if (word.isEmpty) {
+    return false;
+  }
+  return RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(word);
+}
+
+bool _blockHasSetting(List<_Token> toks, int open) {
+  var depth = 0;
+  for (var i = open; i < toks.length; i++) {
+    final t = toks[i];
+    if (t.kind == _Kind.arrow && depth > 0) {
+      return true;
+    }
+    if (t.kind != _Kind.punct) {
+      continue;
+    }
+    if (t.text == '{') {
+      depth++;
+    } else if (t.text == '}') {
+      depth--;
+      if (depth <= 0) {
+        return false;
+      }
     }
   }
   return false;
@@ -234,12 +294,15 @@ class _StringRead {
   final int lines;
 }
 
-/// Reads one quoted string and undoes Logstash's escaping.
+/// Reads one quoted string the way Logstash reads one.
 ///
-/// The configuration grammar unescapes `\\ \" \' \n \r \t` and leaves every
-/// other backslash sequence exactly as written, which is what lets a grok
-/// pattern carry `\d` and `\s` without doubling them. Getting this wrong in
-/// either direction changes which expression was tested.
+/// A backslash before the closing quote does not end the string, and the value
+/// is the text between the quotes exactly as written. Both are upstream:
+/// the grammar is `'"' ( '\"' / !'"' . )* '"'`, and AST::String#compile
+/// processes `\\ \" \' \n \r \t \0` only when `config.support_escapes` is on,
+/// which it is not by default (logstash v8.15.0: grammar.treetop, config_ast.rb,
+/// docs/static/settings-file.asciidoc). Unescaping anyway would mean testing a
+/// different regular expression from the one a default Logstash compiles.
 _StringRead _readConfigString(String src) {
   final quote = src[0];
   final b = StringBuffer();
@@ -249,23 +312,10 @@ _StringRead _readConfigString(String src) {
     final c = src[i];
     if (c == r'\' && i + 1 < src.length) {
       final next = src[i + 1];
-      switch (next) {
-        case r'\':
-          b.write(r'\');
-        case '"':
-          b.write('"');
-        case "'":
-          b.write("'");
-        case 'n':
-          b.write('\n');
-        case 'r':
-          b.write('\r');
-        case 't':
-          b.write('\t');
-        default:
-          b.write(r'\');
-          b.write(next);
-      }
+      // Both bytes, verbatim. The pair is consumed together only so that a
+      // backslash-quote does not end the string.
+      b.write(r'\');
+      b.write(next);
       if (next == '\n') {
         lines++;
       }
@@ -314,9 +364,19 @@ PatternSet _parseLogstash(String src, String name) {
   final b = _Builder();
   final toks = _tokenise(src);
 
+  // The section the walk is inside decides whether a plugin block is a filter.
+  // A `beats` input and an `elasticsearch` output are not filters and cannot
+  // rewrite a line between filters, so calling them filters would be false and
+  // would withhold the coverage figure from an ordinary complete pipeline.
+  final sections = <_Section>[];
+  String inside() => sections.isEmpty ? '' : sections.last.name;
+
   var grokBlocks = 0;
   var i = 0;
   while (i < toks.length) {
+    while (sections.isNotEmpty && i >= sections.last.end) {
+      sections.removeLast();
+    }
     final t = toks[i];
     if (t.kind == _Kind.word &&
         (t.text == 'if' || t.text == 'else' || t.text == 'elsif')) {
@@ -334,6 +394,8 @@ PatternSet _parseLogstash(String src, String name) {
           blockName == 'input' ||
           blockName == 'output' ||
           blockName == 'codec') {
+        sections.add(_Section(
+            blockName, _bracketed(toks, i + 1, '{', '}').next));
         i += 2;
         continue;
       }
@@ -347,8 +409,11 @@ PatternSet _parseLogstash(String src, String name) {
               'this is grok filter number $grokBlocks in the file; only the first was read', '');
         }
       } else {
-        b.note(codeConfigOtherFilter, t.line,
-            'the filter "$blockName" sits in the same configuration', '');
+        final where = inside();
+        if (where == 'filter' || where == '') {
+          b.note(codeConfigOtherFilter, t.line,
+              'the filter "$blockName" sits in the same configuration', '');
+        }
       }
       i = block.next;
       continue;
@@ -376,6 +441,13 @@ PatternSet _parseLogstash(String src, String name) {
     sourceFields: b.sourceFields,
     notes: b.notes,
   );
+}
+
+class _Section {
+  const _Section(this.name, this.end);
+
+  final String name;
+  final int end;
 }
 
 class _Bracketed {

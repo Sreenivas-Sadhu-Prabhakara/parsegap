@@ -76,13 +76,21 @@ func (r Report) Text(opts TextOptions) string {
 	} else if !r.Modelled {
 		b.WriteString("  no coverage figure: this configuration is not an ordered, first-match-wins\n" +
 			"  pattern set, so a percentage of it would not describe your pipeline\n")
+	} else if r.CoverageBp == ShareUnknown {
+		fmt.Fprintf(&b, "  no coverage figure: %s\n", r.CoverageUnknownReason())
 	} else {
 		fmt.Fprintf(&b, "  coverage: %s\n            = %d ÷ %d  (%s ÷ %s)\n",
-			r.CoveragePercent(), r.Matched, r.Examined, r.CoverageNumerator, r.CoverageDenominator)
+			r.CoveragePercent(), r.Matched, r.Answered(), r.CoverageNumerator, r.CoverageDenominator)
 		if r.PartialSet {
 			fmt.Fprintf(&b, "            %d of the %d patterns did not compile, so this is not the\n"+
 				"            coverage the whole set would give\n",
 				len(r.Entries)-r.CompiledEntryCount, len(r.Entries))
+		}
+		if r.Abandoned > 0 {
+			fmt.Fprintf(&b, "            %d of the %d lines examined ran past the match budget and are\n"+
+				"            not in this figure: a stopped attempt says nothing about whether\n"+
+				"            the line would have matched\n",
+				r.Abandoned, r.Examined)
 		}
 	}
 

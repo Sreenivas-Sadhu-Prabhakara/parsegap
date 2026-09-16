@@ -441,17 +441,32 @@ class _ReportView extends StatelessWidget {
             style: TextStyle(
                 color: palette.notMeasuredText, fontWeight: FontWeight.w600),
           )
+        else if (!report.coverageKnown)
+          Text(
+            'No coverage figure: ${report.coverageUnknownReason}.',
+            style: TextStyle(
+                color: palette.notMeasuredText, fontWeight: FontWeight.w600),
+          )
         else
           RatioTile(
             label: 'Coverage',
             value: report.coverage,
             numerator: '${report.matched} ${report.coverageNumerator}',
-            denominator: '${report.examined} ${report.coverageDenominator}',
-            caveat: report.partialSet
-                ? '${report.entries.length - report.compiledEntryCount} of the '
+            denominator: '${report.examined - report.abandoned} '
+                '${report.coverageDenominator}',
+            caveat: <String>[
+              if (report.partialSet)
+                '${report.entries.length - report.compiledEntryCount} of the '
                     '${report.entries.length} patterns did not compile, so this is '
-                    'not the coverage the whole set would give.'
-                : '',
+                    'not the coverage the whole set would give.',
+              // The abandoned lines are out of the division entirely. Saying so
+              // beside the figure is the difference between a denominator a
+              // reader can check and one they have to reverse-engineer.
+              if (report.abandoned > 0)
+                '${report.abandoned} of the ${report.examined} lines examined ran '
+                    'past the match budget and are not in this figure: a stopped '
+                    'attempt says nothing about whether the line would have matched.',
+            ].join(' '),
           ),
         const SizedBox(height: 12),
         _CountsTable(report: report),

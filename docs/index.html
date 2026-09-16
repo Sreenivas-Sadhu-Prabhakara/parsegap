@@ -112,10 +112,15 @@
 
   <h2>Which engine does the matching, and why that matters</h2>
   <p>A grok pattern is a regular expression, and regular-expression engines are
-  not interchangeable. Go's standard library cannot compile the shipped patterns
-  at all — <code>%{BASE10NUM}</code> opens with a negative lookbehind and an atomic
-  group, and <code>%{NUMBER}</code> is built on it — so the matching here is done
-  by <code>github.com/dlclark/regexp2</code>, a backtracking engine that can.</p>
+  not interchangeable. Go's standard library is RE2, which has no lookbehind and
+  no atomic groups, so it cannot compile the core of the shipped library —
+  <code>%{BASE10NUM}</code> opens with a negative lookbehind and an atomic group,
+  <code>%{IPV4}</code> with a lookbehind, and <code>%{NUMBER}</code> and
+  <code>%{TIMESTAMP_ISO8601}</code> are built on those. It refuses 165 of the 362
+  ecs-v1 patterns and 130 of the 317 legacy ones, and the ones it refuses are the
+  ones real configurations are made of. So the matching here is done by
+  <code>github.com/dlclark/regexp2</code>, a backtracking engine that compiles
+  361 of 362 and 315 of 317.</p>
   <p>Logstash matches with Joni, a Java port of Oniguruma. That is a different
   engine, and the two can disagree: three patterns in the shipped library compile
   under Oniguruma and are refused here, and this tool names them rather than
@@ -130,10 +135,10 @@
     <tr><td>matched by pattern one, the access format</td><td class="n">5</td></tr>
     <tr><td>matched by pattern two, the error format</td><td class="n">2</td></tr>
     <tr><td>fell through, in two shapes</td><td class="n">3</td></tr>
-    <tr><td><b>coverage: seven matched over ten examined</b></td><td class="n"><b>70.00%</b></td></tr>
+    <tr><td><b>coverage: seven matched over the ten lines the run answered</b></td><td class="n"><b>70.00%</b></td></tr>
   </table>
-  <p>The third pattern compiled, was tried against every line, and won none of
-  them; one field the first pattern declares never arrived. Both are reported,
+  <p>The third pattern compiled, was answered on the three lines that reached it,
+  and won none of them; one field the first pattern declares never arrived. Both are reported,
   with what neither of them settles. Every step of that, and where each number
   comes from, is written out in full on the companion page:
   <a href="https://sreenivas-sadhu-prabhakara.github.io/parsegap-explained/">how a pattern set is checked</a>.</p>
@@ -176,7 +181,9 @@
   <ul data-section="limits">
     <li>This is a pre-flight check on a pattern set, not a replacement for watching _grokparsefailure in the pipeline you actually run.</li>
     <li>Matching is done by github.com/dlclark/regexp2, which is not the engine Logstash runs, so a line can match here and not there, or there and not here.</li>
-    <li>It reads one grok filter as an ordered, first-match-wins list; a configuration with a conditional, a second grok filter, another filter plugin, or break_on_match set to false is reported as not modelled and gets no coverage figure at all.</li>
+    <li>It reads one grok filter as an ordered, first-match-wins list; a configuration with a conditional, a second grok filter, another filter plugin in the same filter section, no grok filter it can find at all, or break_on_match set to false is reported as not modelled and gets no coverage figure at all. Plugins in the input and output sections are not filters and are walked past.</li>
+    <li>It reads a quoted string in a configuration exactly as a default Logstash does, which is to process no escape sequences at all, so a pipeline that turns config.support_escapes on compiles a different expression from the one tested here.</li>
+    <li>A line whose matching ran past its budget was neither matched nor ruled out, so it is left out of the coverage figure rather than counted against the pattern set, and the figure says how many were left out.</li>
     <li>Three patterns in the shipped library do not compile on this engine; they are named on screen, never counted as a pattern that fired nothing.</li>
     <li>It does not convert captured values, so a value that would fail an int or float conversion at runtime is reported here as a value that arrived.</li>
     <li>Everything it says is about the lines in the file you gave it, and nothing about traffic that is not in that file.</li>

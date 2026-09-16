@@ -287,50 +287,66 @@ type clusterDTO struct {
 // CoverageKnown says which case it is rather than leaving a reader to guess
 // whether a zero means nothing matched or nothing was measured.
 type reportDTO struct {
-	PatternSetName      string       `json:"patternSetName"`
-	LogName             string       `json:"logName"`
-	Form                string       `json:"form"`
-	Library             string       `json:"library"`
-	Engine              string       `json:"engine"`
-	EngineNote          string       `json:"engineNote"`
-	Modelled            bool         `json:"modelled"`
-	OK                  bool         `json:"ok"`
-	NeutralReason       string       `json:"neutralReason"`
-	LineCount           int          `json:"lineCount"`
-	Examined            int          `json:"examined"`
-	Matched             int          `json:"matched"`
-	Unmatched           int          `json:"unmatched"`
-	Abandoned           int          `json:"abandoned"`
-	NotExamined         int          `json:"notExamined"`
-	NotExaminedReason   string       `json:"notExaminedReason"`
-	CoverageKnown       bool         `json:"coverageKnown"`
-	CoverageBp          int          `json:"coverageBp"`
-	Coverage            string       `json:"coverage"`
-	CoverageNumerator   string       `json:"coverageNumerator"`
-	CoverageDenominator string       `json:"coverageDenominator"`
-	PartialSet          bool         `json:"partialSet"`
-	Entries             []entryDTO   `json:"entries"`
-	Clusters            []clusterDTO `json:"clusters"`
-	ClustersOmitted     int          `json:"clustersOmitted"`
-	ClusterLinesOmitted int          `json:"clusterLinesOmitted"`
-	Findings            []findingDTO `json:"findings"`
-	FindingCount        int          `json:"findingCount"`
-	Truncated           bool         `json:"truncated"`
-	TruncatedAt         int          `json:"truncatedAt"`
-	LogTooLarge         bool         `json:"logTooLarge"`
-	PatternSetTooLarge  bool         `json:"patternSetTooLarge"`
-	LogBytes            int          `json:"logBytes"`
-	LogLimitBytes       int          `json:"logLimitBytes"`
-	PatternSetBytes     int          `json:"patternSetBytes"`
-	PatternSetLimit     int          `json:"patternSetLimit"`
-	RulesConsidered     int          `json:"rulesConsidered"`
-	PatternsConsidered  int          `json:"patternsConsidered"`
-	PatternsUsed        int          `json:"patternsUsed"`
-	InlineDefinitions   int          `json:"inlineDefinitions"`
-	CompiledEntryCount  int          `json:"compiledEntryCount"`
-	FiredEntryCount     int          `json:"firedEntryCount"`
-	SourceFields        []string     `json:"sourceFields"`
-	Text                string       `json:"text"`
+	PatternSetName    string `json:"patternSetName"`
+	LogName           string `json:"logName"`
+	Form              string `json:"form"`
+	Library           string `json:"library"`
+	Engine            string `json:"engine"`
+	EngineNote        string `json:"engineNote"`
+	Modelled          bool   `json:"modelled"`
+	OK                bool   `json:"ok"`
+	NeutralReason     string `json:"neutralReason"`
+	LineCount         int    `json:"lineCount"`
+	Examined          int    `json:"examined"`
+	Matched           int    `json:"matched"`
+	Unmatched         int    `json:"unmatched"`
+	Abandoned         int    `json:"abandoned"`
+	NotExamined       int    `json:"notExamined"`
+	NotExaminedReason string `json:"notExaminedReason"`
+	CoverageKnown     bool   `json:"coverageKnown"`
+	// CoverageUnknownReason is why a run that happened produced no figure. It
+	// comes from the domain rather than being written again on every surface,
+	// because three surfaces wording the same absence differently is how one of
+	// them ends up wording it wrongly.
+	CoverageUnknownReason string       `json:"coverageUnknownReason"`
+	CoverageBp            int          `json:"coverageBp"`
+	Coverage              string       `json:"coverage"`
+	CoverageNumerator     string       `json:"coverageNumerator"`
+	CoverageDenominator   string       `json:"coverageDenominator"`
+	PartialSet            bool         `json:"partialSet"`
+	Entries               []entryDTO   `json:"entries"`
+	Clusters              []clusterDTO `json:"clusters"`
+	ClustersOmitted       int          `json:"clustersOmitted"`
+	ClusterLinesOmitted   int          `json:"clusterLinesOmitted"`
+	Findings              []findingDTO `json:"findings"`
+	FindingCount          int          `json:"findingCount"`
+	Truncated             bool         `json:"truncated"`
+	TruncatedAt           int          `json:"truncatedAt"`
+	LogTooLarge           bool         `json:"logTooLarge"`
+	PatternSetTooLarge    bool         `json:"patternSetTooLarge"`
+	LogBytes              int          `json:"logBytes"`
+	LogLimitBytes         int          `json:"logLimitBytes"`
+	PatternSetBytes       int          `json:"patternSetBytes"`
+	PatternSetLimit       int          `json:"patternSetLimit"`
+	RulesConsidered       int          `json:"rulesConsidered"`
+	PatternsConsidered    int          `json:"patternsConsidered"`
+	PatternsUsed          int          `json:"patternsUsed"`
+	InlineDefinitions     int          `json:"inlineDefinitions"`
+	CompiledEntryCount    int          `json:"compiledEntryCount"`
+	FiredEntryCount       int          `json:"firedEntryCount"`
+	SourceFields          []string     `json:"sourceFields"`
+	Text                  string       `json:"text"`
+}
+
+// coverageUnknownReason is empty for a report that HAS a figure, and for one
+// that has none for a reason another sentence on the screen already gives: a
+// degenerate run says so in NeutralReason, and an unmodelled configuration says
+// so in its own words.
+func coverageUnknownReason(r domain.Report) string {
+	if r.CoverageBp != domain.ShareUnknown || !r.OK || !r.Modelled {
+		return ""
+	}
+	return r.CoverageUnknownReason()
 }
 
 func reportToDTO(r domain.Report) reportDTO {
@@ -340,9 +356,10 @@ func reportToDTO(r domain.Report) reportDTO {
 		Modelled: r.Modelled, OK: r.OK, NeutralReason: r.NeutralReason,
 		LineCount: r.LineCount, Examined: r.Examined, Matched: r.Matched,
 		Unmatched: r.Unmatched, Abandoned: r.Abandoned, NotExamined: r.NotExamined,
-		NotExaminedReason: r.NotExaminedReason,
-		CoverageKnown:     r.CoverageBp != domain.ShareUnknown,
-		CoverageBp:        r.CoverageBp, Coverage: r.CoveragePercent(),
+		NotExaminedReason:     r.NotExaminedReason,
+		CoverageKnown:         r.CoverageBp != domain.ShareUnknown,
+		CoverageUnknownReason: coverageUnknownReason(r),
+		CoverageBp:            r.CoverageBp, Coverage: r.CoveragePercent(),
 		CoverageNumerator: r.CoverageNumerator, CoverageDenominator: r.CoverageDenominator,
 		PartialSet:      r.PartialSet,
 		Entries:         make([]entryDTO, 0, len(r.Entries)),

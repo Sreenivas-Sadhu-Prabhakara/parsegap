@@ -14,13 +14,15 @@ parsegap fixtures/nginx.conf fixtures/access.log
 ```
 
 ```
-nginx.conf:7: pattern  PGP-PAT-NEVER-FIRED  pattern 3 compiled and was tried against 6 lines, and won none of them
+nginx.conf:7: pattern  PGP-PAT-NEVER-FIRED  pattern 3 compiled and was tried against 3 lines, and won none of them
         | %{SYSLOGTIMESTAMP:timestamp} %{SYSLOGHOST:[host][hostname]} %{DATA:[process][name]}: %{GREEDYDATA:message}
         means:       The pattern compiled and was tried, and no line in this log reached it.
         leaves open: A pattern can be silent because the traffic that needs it is absent from this
-                     sample, or because an earlier pattern in the list matched those lines first.
-                     This report does not distinguish the two, and neither is a reason to delete
-                     the pattern.
+                     sample, or because an earlier pattern in the list matched those lines first,
+                     or because an attempt ran out of budget before this pattern was reached. This
+                     report does not distinguish them, the count beside the finding is the number
+                     of lines the pattern was actually answered on, and none of the three is a
+                     reason to delete the pattern.
 
 access.log:4: lines    PGP-LINE-FELL-THROUGH  2 lines of this shape reached the end of the set without matching: health-check ok
         | health-check ok
@@ -34,7 +36,7 @@ access.log:4: lines    PGP-LINE-FELL-THROUGH  2 lines of this shape reached the 
 access.log: 4 findings over 6 lines, from 18 active rules
   1 a pattern cannot do its job; 2 a line the set does not cover; 1 a field that is declared and not filled
   coverage: 50.00%
-            = 3 ÷ 6  (lines a pattern matched ÷ lines examined)
+            = 3 ÷ 6  (lines a pattern matched ÷ lines the run answered)
   lines:    3 matched, 3 unmatched, 0 abandoned on budget, 0 never examined
   patterns: 3 in the set, 3 compiled, 2 fired, 0 did not compile
   library:  ecs-v1, 26 names reached out of 362 active patterns shipped
@@ -147,16 +149,22 @@ sentence in the code, so a reader who thinks it overstates or understates the
 case can change it.
 
 A pattern that did not compile is reported as its own kind of finding and is
-never counted as a pattern that matched nothing. A line whose matching ran past
-its budget is counted apart from the unmatched lines. A line the run never
-reached is left out of the coverage denominator entirely.
+never counted as a pattern that matched nothing. Neither is a pattern the run
+never got an answer from, because every attempt on it — or on an earlier pattern
+in the list — ran out of budget: zero hits is a measurement only when a
+measurement was taken. A line whose matching ran past its budget is counted apart
+from the unmatched lines, and a line the run never reached is counted apart
+again. Both are left out of the coverage denominator entirely, which is why the
+denominator is the lines the run answered rather than the lines it examined.
 
 ## Honest limits
 
 <!-- limits:start -->
 - This is a pre-flight check on a pattern set, not a replacement for watching _grokparsefailure in the pipeline you actually run.
 - Matching is done by github.com/dlclark/regexp2, which is not the engine Logstash runs, so a line can match here and not there, or there and not here.
-- It reads one grok filter as an ordered, first-match-wins list; a configuration with a conditional, a second grok filter, another filter plugin, or break_on_match set to false is reported as not modelled and gets no coverage figure at all.
+- It reads one grok filter as an ordered, first-match-wins list; a configuration with a conditional, a second grok filter, another filter plugin in the same filter section, no grok filter it can find at all, or break_on_match set to false is reported as not modelled and gets no coverage figure at all. Plugins in the input and output sections are not filters and are walked past.
+- It reads a quoted string in a configuration exactly as a default Logstash does, which is to process no escape sequences at all, so a pipeline that turns config.support_escapes on compiles a different expression from the one tested here.
+- A line whose matching ran past its budget was neither matched nor ruled out, so it is left out of the coverage figure rather than counted against the pattern set, and the figure says how many were left out.
 - Three patterns in the shipped library do not compile on this engine; they are named on screen, never counted as a pattern that fired nothing.
 - It does not convert captured values, so a value that would fail an int or float conversion at runtime is reported here as a value that arrived.
 - Everything it says is about the lines in the file you gave it, and nothing about traffic that is not in that file.

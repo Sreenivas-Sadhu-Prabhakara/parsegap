@@ -112,7 +112,7 @@ const List<DemoRun> demoRuns = <DemoRun>[
     findings: <DemoFinding>[
       DemoFinding(code: 'PGP-PAT-NEVER-FIRED', locationKind: 'pattern-set', locationName: 'sample-nginx.conf',
           locationLine: 6, entryIndex: 3,
-          detail: 'pattern 3 compiled and was tried against 10 lines, and won none of them',
+          detail: 'pattern 3 compiled and was tried against 3 lines, and won none of them',
           excerpt: '%{SYSLOGTIMESTAMP:timestamp} %{SYSLOGHOST:[host][hostname]} %{DATA:[process][name]}: %{GREEDYDATA:message}'),
       DemoFinding(code: 'PGP-LINE-FELL-THROUGH', locationKind: 'log', locationName: 'sample-access.log',
           locationLine: 8, entryIndex: 0,
@@ -125,7 +125,7 @@ const List<DemoRun> demoRuns = <DemoRun>[
       DemoFinding(code: 'PGP-FIELD-ALWAYS-EMPTY', locationKind: 'pattern-set', locationName: 'sample-nginx.conf',
           locationLine: 4, entryIndex: 1,
           detail: 'pattern 1 declares http.request.referrer, and none of the 5 lines it matched gave it a value',
-          excerpt: '%{IPORHOST:[source][address]} - %{NOTSPACE:[user][name]} \\[%{HTTPDATE:timestamp}\\] "%{WORD:[http][request][method]} %{NOTSPACE:[url][original]} HTTP/%{NUMBER:[http][version]}" %{NUMBER:[http][response…'),
+          excerpt: '%{IPORHOST:[source][address]} - %{NOTSPACE:[user][name]} \\[%{HTTPDATE:timestamp}\\] \\"%{WORD:[http][request][method]} %{NOTSPACE:[url][original]} HTTP/%{NUMBER:[http][version]}\\" %{NUMBER:[http][respon…'),
     ],
   ),
   DemoRun(
