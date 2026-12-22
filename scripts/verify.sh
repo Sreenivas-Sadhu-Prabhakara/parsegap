@@ -1184,7 +1184,7 @@ else
   mkdir -p "$WORK/serve"
   ln -sfn "$ROOT/$BUILD_DIR" "$WORK/serve/$SLUG"
   HTTP_PORT=$(free_port); CDP_PORT=$(free_port)
-  (cd "$WORK/serve" && python3 -m http.server "$HTTP_PORT" --bind 127.0.0.1) >"$LOGS/http.log" 2>&1 &
+  (cd "$WORK/serve" && exec python3 -m http.server "$HTTP_PORT" --bind 127.0.0.1) >"$LOGS/http.log" 2>&1 &
   HTTP_PID=$!; SERVER_PIDS+=("$HTTP_PID"); disown "$HTTP_PID" 2>/dev/null || true
   "$CHROMIUM" --headless --disable-gpu --no-sandbox --remote-debugging-port="$CDP_PORT" \
       --user-data-dir="$WORK/chrome" about:blank >"$LOGS/chromium.log" 2>&1 &
