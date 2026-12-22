@@ -57,6 +57,10 @@ EXPLAINER_URL="${SITE_BASE}/${SLUG}-explained/"
 LANDING="app/web/landing.html"
 [ -f "$LANDING" ] || { echo "build-web.sh: $LANDING is missing" >&2; exit 1; }
 
+# Flutter copies app/web/ by a depfile of the files it saw on the last build, so
+# a file added since (a vendored font, say) is silently left out of an existing
+# checkout's build. Removing the old output makes it copy everything again.
+rm -rf app/build/web
 echo "==> flutter build web  (slug $SLUG, base href $BASE_HREF)"
 ( cd app && flutter build web --release \
     --no-web-resources-cdn \

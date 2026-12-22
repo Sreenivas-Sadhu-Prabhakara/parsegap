@@ -780,15 +780,24 @@ if __name__ == "__main__":
 PY
 
 cat > "$WORK/render_check.js" <<'JS'
-// Drive the built page in a real headless browser and wait for the Flutter
-// view to mount.
+// Drive the built page in a real headless browser, wait for the Flutter view
+// to mount, then fail on any request that left the page's origin and on any
+// same-origin request that failed.
 //
-// A --dump-dom grep does not establish this: flutter.js is deferred, so the
-// dumped DOM is pre-hydration and is byte-identical whether or not the app
+// A --dump-dom grep does not establish the mount: flutter.js is deferred, so
+// the dumped DOM is pre-hydration and is byte-identical whether or not the app
 // actually starts. So this speaks the DevTools protocol and polls the live
 // document for flt-glass-pane.
+//
+// The mount alone proves too little. The engine fetches even its default text
+// face (Roboto) through fontFallbackBaseUrl, so with that pinned to a local
+// directory and the face not vendored, the view mounts with every label blank:
+// the font request 404s and nothing else complains. Unpinned, the same request
+// goes to fonts.gstatic.com instead. A failed same-origin request is the first
+// case and a request to another host is the second; both fail here.
 const url = process.argv[2];
 const port = process.argv[3];
+const origin = new URL(url).origin;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -810,9 +819,22 @@ async function main() {
   const ws = new WebSocket(wsUrl);
   let id = 0;
   const pending = new Map();
+  const requested = new Map(); // requestId -> url
+  const problems = new Set();
   ws.addEventListener("message", (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+    const p = msg.params;
+    if (msg.method === "Network.requestWillBeSent") {
+      requested.set(p.requestId, p.request.url);
+      const u = new URL(p.request.url);
+      if (/^(https?|wss?):$/.test(u.protocol) && u.origin !== origin) problems.add("third-party request: " + p.request.url);
+    } else if (msg.method === "Network.responseReceived") {
+      if (p.response.status >= 400 && p.response.url.startsWith(origin)) problems.add("HTTP " + p.response.status + ": " + p.response.url);
+    } else if (msg.method === "Network.loadingFailed") {
+      const u = requested.get(p.requestId) || "(unknown url)";
+      if (!p.canceled && u.startsWith(origin)) problems.add("request failed (" + p.errorText + "): " + u);
+    }
   });
   await new Promise((res, rej) => {
     ws.addEventListener("open", res);
@@ -821,28 +843,40 @@ async function main() {
   const send = (method, params) =>
     new Promise((res) => { const n = ++id; pending.set(n, res); ws.send(JSON.stringify({ id: n, method, params })); });
 
+  await send("Network.enable", {});
   await send("Page.enable", {});
   await send("Page.navigate", { url });
 
-  for (let i = 0; i < 60; i++) {
+  let mounted = -1;
+  for (let i = 0; i < 60 && mounted < 0; i++) {
     const r = await send("Runtime.evaluate", {
       expression: "!!document.querySelector('flt-glass-pane')",
       returnByValue: true,
     });
-    if (r.result && r.result.result && r.result.result.value === true) {
-      console.log("flt-glass-pane present after " + (i * 0.5) + "s");
-      ws.close();
-      process.exit(0);
-    }
-    await sleep(500);
+    if (r.result && r.result.result && r.result.result.value === true) mounted = i * 0.5;
+    else await sleep(500);
   }
-  const dom = await send("Runtime.evaluate", {
-    expression: "document.body.innerHTML.slice(0,400)", returnByValue: true,
-  });
-  console.log("flt-glass-pane never appeared; body begins:");
-  console.log(dom.result && dom.result.result ? dom.result.result.value : "(no body)");
+  if (mounted < 0) {
+    const dom = await send("Runtime.evaluate", {
+      expression: "document.body.innerHTML.slice(0,400)", returnByValue: true,
+    });
+    console.log("flt-glass-pane never appeared; body begins:");
+    console.log(dom.result && dom.result.result ? dom.result.result.value : "(no body)");
+    for (const p of problems) console.log(p);
+    ws.close();
+    process.exit(1);
+  }
+  console.log("flt-glass-pane present after " + mounted + "s");
+  // Fallback faces are requested after the first frame is laid out, so the
+  // network is judged only once late requests have had time to happen.
+  await sleep(3000);
   ws.close();
-  process.exit(1);
+  if (problems.size) {
+    for (const p of problems) console.log(p);
+    process.exit(1);
+  }
+  console.log(requested.size + " requests, every one answered by " + origin);
+  process.exit(0);
 }
 
 main().catch((e) => { console.log("render check error: " + e.message); process.exit(1); });
@@ -1137,7 +1171,7 @@ else
   fi
 fi
 
-check 9 "the built page actually mounts the Flutter view"
+check 9 "the built page mounts the Flutter view, and every request it makes is answered by its own origin"
 CHROMIUM=$(ls -d "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell 2>/dev/null | sort -V | tail -1)
 [ -n "$CHROMIUM" ] || CHROMIUM=$(ls -d "$HOME"/Library/Caches/ms-playwright/chromium-*/chrome-mac*/*.app/Contents/MacOS/* 2>/dev/null | sort -V | tail -1)
 if [ -z "$BUILD_DIR" ]; then
@@ -1157,9 +1191,9 @@ else
   CHROME_PID=$!; SERVER_PIDS+=("$CHROME_PID"); disown "$CHROME_PID" 2>/dev/null || true
   if node "$WORK/render_check.js" "http://127.0.0.1:${HTTP_PORT}/${SLUG}/" "$CDP_PORT" >"$LOGS/render.log" 2>&1; then
     cat "$LOGS/render.log" | sed 's/^/            /'
-    pass "the Flutter view mounted in a real browser"
+    pass "the Flutter view mounted, and no request left the page or failed"
   else
-    tail_log "$LOGS/render.log" 20; fail "the page loaded but the Flutter view never mounted"
+    tail_log "$LOGS/render.log" 20; fail "the built page is not clean: the view never mounted, a request went to another host, or a request failed"
   fi
   kill "$CHROME_PID" "$HTTP_PID" >/dev/null 2>&1
 fi
